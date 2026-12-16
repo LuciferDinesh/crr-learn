@@ -169,7 +169,7 @@ export async function GET(
     });
   }
 
-  await ensureFallbackStateLoaded();
+  await ensureFallbackStateLoaded(true);
 
   let media = lmsStore.nativeMedia.get(assetId);
   if (!media && isDatabaseConfigured()) {
@@ -198,15 +198,28 @@ export async function GET(
     return NextResponse.json({ error: "Video media asset not uploaded yet" }, { status: 404 });
   }
 
+  const rangeHeader = req.headers.get("range");
+
   if (media.blobUrl && process.env.BLOB_READ_WRITE_TOKEN) {
-    const privateResult = await getBlob(media.blobUrl, { access: "private" });
+    const privateResult = await getBlob(media.blobUrl, {
+      access: "private",
+      ...(rangeHeader ? { headers: { Range: rangeHeader } } : {}),
+    });
     if (!privateResult || privateResult.statusCode !== 200) {
       return NextResponse.json({ error: "Blob stream unavailable" }, { status: 404 });
     }
+    const contentRange = privateResult.headers.get("content-range");
+    const contentLength = privateResult.headers.get("content-length");
+    const acceptRanges = privateResult.headers.get("accept-ranges") || "bytes";
+    const resolvedType = privateResult.blob.contentType || media.mimeType || "video/mp4";
+
     return new NextResponse(privateResult.stream, {
-      status: 200,
+      status: contentRange ? 206 : 200,
       headers: {
-        "Content-Type": privateResult.blob.contentType || media.mimeType,
+        "Content-Type": resolvedType,
+        "Accept-Ranges": acceptRanges,
+        ...(contentRange ? { "Content-Range": contentRange } : {}),
+        ...(contentLength ? { "Content-Length": contentLength } : {}),
         "Cache-Control": "private, no-store",
       },
     });
@@ -225,7 +238,6 @@ export async function GET(
   }
 
   const total = data.byteLength;
-  const rangeHeader = req.headers.get("range");
 
   if (rangeHeader) {
     const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);

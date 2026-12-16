@@ -28,7 +28,26 @@ import {
   Lock,
   AlertCircle,
   Megaphone,
+  ChevronDown,
+  ChevronRight,
+  PlayCircle,
+  HelpCircle,
 } from "lucide-react";
+
+function groupLessonsBySection(lessons: CRRCourse["lessons"]) {
+  const map = new Map<string, CRRCourse["lessons"]>();
+  for (const lesson of lessons) {
+    const key = lesson.sectionTitle || "Course Content";
+    const list = map.get(key) ?? [];
+    list.push(lesson);
+    map.set(key, list);
+  }
+  return [...map.entries()].map(([sectionTitle, items], idx) => ({
+    index: idx + 1,
+    sectionTitle,
+    items,
+  }));
+}
 
 const STUDENT_NAV: NavItem[] = [
   { id: "home", label: "Home", icon: <Home className="h-4 w-4" /> },
@@ -97,6 +116,8 @@ export default function StudentPortalPage() {
   const [captionsUrl, setCaptionsUrl] = useState<string | null>(null);
   const [hasUploadedMedia, setHasUploadedMedia] = useState(false);
   const [coursePct, setCoursePct] = useState<number>(65);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
+  const [theaterMode, setTheaterMode] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -249,11 +270,27 @@ export default function StudentPortalPage() {
   }
 
   async function openCourseInPlayer(course: CRRCourse) {
-    const firstLesson = course.lessons[0]?.id ?? "l-104";
+    const first = course.lessons[0];
+    const firstLesson = first?.id ?? "l-104";
+    const doneCount = course.lessons.filter((l) => l.completed).length;
+    setCoursePct(
+      course.lessons.length > 0 ? Math.round((doneCount / course.lessons.length) * 100) : 0,
+    );
     setPlayerCourseId(course.id);
     setActiveLessonId(firstLesson);
+    if (first?.sectionTitle) {
+      setExpandedSections({ [first.sectionTitle]: true });
+    }
     setActiveNav("player");
-    await Promise.all([requestPlayback(course.id, firstLesson), loadCourseContext(course.id, firstLesson)]);
+    if (!first || first.type === "VIDEO") {
+      await Promise.all([requestPlayback(course.id, firstLesson), loadCourseContext(course.id, firstLesson)]);
+    } else {
+      setStreamUrl(null);
+      setCaptionsUrl(null);
+      setHasUploadedMedia(false);
+      setPlaybackNotice(null);
+      await loadCourseContext(course.id, firstLesson);
+    }
   }
 
   async function requestPlayback(courseId: string, lessonId: string) {
@@ -298,6 +335,18 @@ export default function StudentPortalPage() {
       if (res.ok && typeof data.coursePercent === "number") {
         setCoursePct(data.coursePercent);
         if (completed) {
+          setCatalog((prev) =>
+            prev.map((c) =>
+              c.id === playerCourse.id
+                ? {
+                    ...c,
+                    lessons: c.lessons.map((l) =>
+                      l.id === activeLesson.id ? { ...l, completed: true } : l,
+                    ),
+                  }
+                : c,
+            ),
+          );
           setStatusMessage(`Lesson marked complete. Server-calculated progress: ${data.coursePercent}%`);
         }
       }
@@ -506,17 +555,69 @@ export default function StudentPortalPage() {
                 </ul>
               </div>
               <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5">
-                <h2 className="text-base font-bold">Curriculum Preview ({selectedCourse.lessons.length} Activities)</h2>
-                <div className="mt-3 space-y-2">
-                  {selectedCourse.lessons.map((l) => (
-                    <div key={l.id} className="flex items-center justify-between rounded-lg bg-[var(--crr-bg-canvas)] px-3.5 py-2.5 text-xs">
-                      <span className="font-medium">
-                        {l.isPreview ? "▶ " : <Lock className="mr-1 inline h-3 w-3 text-slate-400" />}
-                        {l.title}
-                      </span>
-                      <span className="text-[var(--crr-text-muted)]">{l.duration}</span>
-                    </div>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold">
+                    Course Content ({selectedCourse.lessons.length} Lectures)
+                  </h2>
+                  <span className="text-[11px] text-[var(--crr-text-muted)]">
+                    {groupLessonsBySection(selectedCourse.lessons).length} Sections
+                  </span>
+                </div>
+                <div className="mt-3 divide-y divide-[var(--crr-border)] overflow-hidden rounded-xl border border-[var(--crr-border)]">
+                  {groupLessonsBySection(selectedCourse.lessons).map((sec) => {
+                    const isOpen = expandedSections[sec.sectionTitle] ?? sec.index === 1;
+                    return (
+                      <div key={sec.sectionTitle}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedSections((prev) => ({
+                              ...prev,
+                              [sec.sectionTitle]: !isOpen,
+                            }))
+                          }
+                          className="flex w-full items-center justify-between bg-[var(--crr-bg-canvas)] px-4 py-3 text-left text-xs font-bold text-[var(--crr-secondary)] hover:bg-[var(--crr-primary-soft)]/50"
+                        >
+                          <span className="flex items-center gap-2">
+                            {isOpen ? (
+                              <ChevronDown className="h-4 w-4 text-[var(--crr-primary)]" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4 text-[var(--crr-text-muted)]" />
+                            )}
+                            Section {sec.index}: {sec.sectionTitle}
+                          </span>
+                          <span className="text-[11px] font-medium text-[var(--crr-text-muted)]">
+                            {sec.items.length} lectures
+                          </span>
+                        </button>
+                        {isOpen ? (
+                          <div className="divide-y divide-[var(--crr-border)] bg-white">
+                            {sec.items.map((l) => (
+                              <div
+                                key={l.id}
+                                className="flex items-center justify-between px-4 py-2.5 text-xs"
+                              >
+                                <span className="flex items-center gap-2 font-medium">
+                                  {l.isPreview ? (
+                                    <PlayCircle className="h-3.5 w-3.5 text-[var(--crr-primary)]" />
+                                  ) : (
+                                    <Lock className="h-3.5 w-3.5 text-slate-400" />
+                                  )}
+                                  {l.title}
+                                  {l.isPreview ? (
+                                    <span className="rounded bg-[var(--crr-primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)]">
+                                      Preview
+                                    </span>
+                                  ) : null}
+                                </span>
+                                <span className="text-[var(--crr-text-muted)]">{l.duration}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -671,16 +772,26 @@ export default function StudentPortalPage() {
       ) : null}
 
       {!selectedCourse && activeNav === "player" ? (
-        <div className="grid gap-5 lg:grid-cols-3">
-          <div className="space-y-4 lg:col-span-2">
+        <div className={`grid gap-5 ${theaterMode ? "grid-cols-1" : "lg:grid-cols-3"}`}>
+          <div className={`space-y-4 ${theaterMode ? "" : "lg:col-span-2"}`}>
             <VideoPlayer
               courseCode={playerCourse.code}
               lessonTitle={activeLesson?.title ?? "Lecture"}
               durationLabel={activeLesson?.duration ?? "28:40"}
+              lessonType={activeLesson?.type}
+              textContent={activeLesson?.textContent}
+              resourceName={activeLesson?.resourceName}
+              resourceDownloadUrl={
+                activeLesson
+                  ? `/api/v1/lessons/${activeLesson.id}/resources?courseId=${playerCourse.id}`
+                  : undefined
+              }
               playbackNotice={playbackNotice}
               streamUrl={streamUrl}
               captionsUrl={captionsUrl}
               hasUploadedMedia={hasUploadedMedia}
+              theaterMode={theaterMode}
+              onToggleTheater={() => setTheaterMode((t) => !t)}
               onSaveProgress={(pos, done) => void saveProgress(pos, done)}
             />
             <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
@@ -780,32 +891,157 @@ export default function StudentPortalPage() {
               </div>
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
-            <h2 className="text-sm font-bold">{playerCourse.code} Curriculum ({coursePct}%)</h2>
-            <div className="mt-3 space-y-2">
-              {playerCourse.lessons.map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  onClick={() => {
-                    if (l.type === "QUIZ") setActiveNav("quizzes");
-                    else if (l.type === "ASSIGNMENT") setActiveNav("assignments");
-                    else {
-                      setActiveLessonId(l.id);
-                      void requestPlayback(playerCourse.id, l.id);
-                    }
-                  }}
-                  className={`flex w-full items-center justify-between rounded-lg p-2.5 text-left text-xs ${
-                    l.id === activeLessonId
-                      ? "bg-[var(--crr-primary-soft)] font-semibold text-[var(--crr-primary)]"
-                      : "bg-[var(--crr-bg-canvas)] text-[var(--crr-text-primary)]"
-                  }`}
-                >
-                  <span>{l.completed ? "✓ " : "▶ "}{l.title}</span>
-                  <span className="text-[10px] text-[var(--crr-text-muted)]">{l.duration}</span>
-                </button>
-              ))}
-            </div>
+          <div className="h-fit overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white shadow-sm">
+            {(() => {
+              const sections = groupLessonsBySection(playerCourse.lessons);
+              const completedTotal = playerCourse.lessons.filter((l) => l.completed).length;
+              const computedPct =
+                playerCourse.lessons.length > 0
+                  ? Math.round((completedTotal / playerCourse.lessons.length) * 100)
+                  : 0;
+              const shownPct =
+                playerCourse.id === "course-cs301" ? Math.max(coursePct, computedPct) : computedPct || coursePct;
+              const allExpanded = sections.every(
+                (s) => expandedSections[s.sectionTitle] ?? (s.items.some((l) => l.id === activeLessonId) || s.index === 1),
+              );
+
+              return (
+                <>
+                  <div className="flex items-center justify-between border-b border-[var(--crr-border)] bg-[var(--crr-secondary)] px-4 py-3 text-white">
+                    <div>
+                      <h2 className="text-sm font-bold">Course Content</h2>
+                      <p className="text-[11px] text-slate-300">
+                        {playerCourse.code} · {completedTotal}/{playerCourse.lessons.length} completed ({shownPct}%)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextState: Record<string, boolean> = {};
+                        for (const s of sections) nextState[s.sectionTitle] = !allExpanded;
+                        setExpandedSections(nextState);
+                      }}
+                      className="rounded border border-white/25 px-2.5 py-1 text-[10px] font-semibold hover:bg-white/10"
+                    >
+                      {allExpanded ? "Collapse all" : "Expand all"}
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-[var(--crr-border)]">
+                    {sections.map((sec) => {
+                      const containsActive = sec.items.some((l) => l.id === activeLessonId);
+                      const isOpen =
+                        expandedSections[sec.sectionTitle] ?? (containsActive || sec.index === 1);
+                      const secDone = sec.items.filter((l) => l.completed).length;
+
+                      return (
+                        <div key={sec.sectionTitle}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedSections((prev) => ({
+                                ...prev,
+                                [sec.sectionTitle]: !isOpen,
+                              }))
+                            }
+                            className="flex w-full items-center justify-between gap-2 bg-[var(--crr-bg-canvas)] px-4 py-3 text-left transition hover:bg-[var(--crr-primary-soft)]/60"
+                          >
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-1.5 text-xs font-bold text-[var(--crr-secondary)]">
+                                {isOpen ? (
+                                  <ChevronDown className="h-4 w-4 shrink-0 text-[var(--crr-primary)]" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-[var(--crr-text-muted)]" />
+                                )}
+                                <span className="truncate">
+                                  Section {sec.index}: {sec.sectionTitle}
+                                </span>
+                              </p>
+                              <p className="mt-0.5 pl-5.5 text-[10px] text-[var(--crr-text-muted)]">
+                                {secDone} / {sec.items.length} lessons
+                              </p>
+                            </div>
+                          </button>
+
+                          {isOpen ? (
+                            <div className="divide-y divide-[var(--crr-border)]/70 bg-white">
+                              {sec.items.map((l, itemIdx) => {
+                                const isCurrent = l.id === activeLessonId;
+                                const LessonIcon =
+                                  l.type === "QUIZ"
+                                    ? HelpCircle
+                                    : l.type === "ASSIGNMENT"
+                                      ? CheckSquare
+                                      : l.type === "ARTICLE" || l.type === "RESOURCE"
+                                        ? FileText
+                                        : PlayCircle;
+
+                                return (
+                                  <button
+                                    key={l.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (l.type === "QUIZ") setActiveNav("quizzes");
+                                      else if (l.type === "ASSIGNMENT") setActiveNav("assignments");
+                                      else {
+                                        setActiveLessonId(l.id);
+                                        void loadCourseContext(playerCourse.id, l.id);
+                                        if (l.type === "VIDEO") {
+                                          void requestPlayback(playerCourse.id, l.id);
+                                        } else {
+                                          setStreamUrl(null);
+                                          setCaptionsUrl(null);
+                                          setHasUploadedMedia(false);
+                                          setPlaybackNotice(null);
+                                          setPlayerTab("resources");
+                                        }
+                                      }
+                                    }}
+                                    className={`flex w-full items-start gap-2.5 border-l-4 px-4 py-3 text-left text-xs transition ${
+                                      isCurrent
+                                        ? "border-[var(--crr-primary)] bg-[var(--crr-primary-soft)]/70 font-semibold text-[var(--crr-secondary)]"
+                                        : "border-transparent hover:bg-[var(--crr-bg-canvas)] text-[var(--crr-text-primary)]"
+                                    }`}
+                                  >
+                                    <span className="mt-0.5 shrink-0">
+                                      {l.completed ? (
+                                        <CheckCircle2 className="h-4 w-4 text-[var(--crr-success)]" />
+                                      ) : (
+                                        <LessonIcon
+                                          className={`h-4 w-4 ${
+                                            isCurrent
+                                              ? "text-[var(--crr-primary)]"
+                                              : "text-[var(--crr-text-muted)]"
+                                          }`}
+                                        />
+                                      )}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="leading-snug">
+                                        {itemIdx + 1}. {l.title}
+                                      </p>
+                                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-[var(--crr-text-muted)]">
+                                        <span>{l.type}</span>
+                                        <span>· {l.duration}</span>
+                                        {l.resourceName || l.textContent ? (
+                                          <span className="rounded bg-[var(--crr-accent-soft)] px-1.5 py-0.5 font-semibold text-[var(--crr-accent)]">
+                                            Resources
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       ) : null}

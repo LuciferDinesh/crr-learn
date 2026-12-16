@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
+import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
 import { getServerActor } from "@/lib/auth";
 import { canViewCourseContent } from "@/lib/rbac";
 import { playbackAuthorizationSchema } from "@/lib/validation";
@@ -70,8 +71,13 @@ export async function POST(req: Request) {
     );
   }
 
+  await ensureFallbackStateLoaded(true);
+
   let mappedAssetId = lmsStore.lessonAssetMap.get(lesson.id) ?? lesson.id;
-  let hasUploadedMedia = lmsStore.nativeMedia.has(mappedAssetId);
+  const mediaRecord = lmsStore.nativeMedia.get(mappedAssetId);
+  let hasUploadedMedia = Boolean(
+    mediaRecord && (mediaRecord.blobUrl || mediaRecord.bytes || mediaRecord.diskPath),
+  );
   let ttlMinutes = lmsStore.settings.signedPlaybackTtlMinutes;
 
   if (isDatabaseConfigured()) {

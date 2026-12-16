@@ -72,3 +72,48 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: msg }, { status });
   }
 }
+
+export async function PUT(req: Request) {
+  const actor = await getServerActor();
+  const body = (await req.json().catch(() => null)) as {
+    courseId?: string;
+    lessonId?: string;
+    assetId?: string;
+    blobUrl?: string;
+    pathname?: string;
+    fileName?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  } | null;
+
+  if (!body?.courseId || !body?.lessonId || !body?.blobUrl) {
+    return NextResponse.json({ error: "Missing blob completion payload" }, { status: 400 });
+  }
+
+  const course = await getCourseRecord(body.courseId);
+  if (
+    !course ||
+    !canEditCourse(actor, {
+      courseId: course.id,
+      departmentCode: course.departmentCode,
+      status: course.status,
+      instructorIds: [course.instructorId],
+    })
+  ) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const assetId = body.assetId ?? `vid_${body.lessonId}`;
+  await persistNativeVideoReady({
+    assetId,
+    lessonId: body.lessonId,
+    courseId: body.courseId,
+    fileName: body.fileName || "lecture.mp4",
+    mimeType: body.mimeType || "video/mp4",
+    sizeBytes: body.sizeBytes ?? 0,
+    blobUrl: body.blobUrl,
+    pathname: body.pathname,
+  });
+
+  return NextResponse.json({ ok: true, assetId, status: "READY" });
+}

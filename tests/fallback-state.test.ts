@@ -2,19 +2,61 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { ActorContext } from "@/lib/rbac";
 
 const blobMemory = new Map<string, string>();
+const blobRawBytes = new Map<string, Uint8Array>();
 
 vi.mock("@vercel/blob", () => ({
-  put: async (pathname: string, body: string) => {
-    blobMemory.set(pathname, body);
+  put: async (pathname: string, body: string | Blob) => {
+    if (typeof body === "string") {
+      blobMemory.set(pathname, body);
+    } else {
+      blobRawBytes.set(pathname, new Uint8Array(await body.arrayBuffer()));
+    }
     return { url: `https://blob.vercel-storage.com/${pathname}`, pathname };
   },
-  get: async (pathname: string) => {
-    const data = blobMemory.get(pathname);
-    if (!data) return null;
+  get: async (urlOrPathname: string, options?: { headers?: Record<string, string> }) => {
+    const pathname = urlOrPathname.replace("https://blob.vercel-storage.com/", "");
+    const rawText = blobMemory.get(pathname);
+    if (rawText !== undefined) {
+      return {
+        statusCode: 200,
+        headers: new Headers({ "content-type": "application/json", "content-length": String(rawText.length) }),
+        stream: new Blob([rawText]).stream(),
+        blob: { contentType: "application/json" },
+      };
+    }
+    const bytes = blobRawBytes.get(pathname);
+    if (!bytes) return null;
+    const range = options?.headers?.Range ?? options?.headers?.range;
+    if (range) {
+      const m = range.match(/bytes=(\d+)-(\d*)/);
+      if (m) {
+        const start = Number(m[1]);
+        const end = m[2] ? Math.min(bytes.byteLength - 1, Number(m[2])) : bytes.byteLength - 1;
+        const slice = bytes.subarray(start, end + 1);
+        const copy = new Uint8Array(slice.byteLength);
+        copy.set(slice);
+        return {
+          statusCode: 200,
+          headers: new Headers({
+            "content-type": "video/mp4",
+            "content-length": String(copy.byteLength),
+            "content-range": `bytes ${start}-${end}/${bytes.byteLength}`,
+            "accept-ranges": "bytes",
+          }),
+          stream: new Blob([copy]).stream(),
+          blob: { contentType: "video/mp4" },
+        };
+      }
+    }
     return {
       statusCode: 200,
-      stream: new Blob([data]).stream(),
-      blob: { contentType: "application/json" },
+      headers: new Headers({
+        "content-type": "video/mp4",
+        "content-length": String(bytes.byteLength),
+        "accept-ranges": "bytes",
+      }),
+      stream: new Blob([new Uint8Array(bytes)]).stream(),
+      blob: { contentType: "video/mp4" },
     };
   },
 }));
@@ -39,6 +81,9 @@ import { lmsStore } from "@/lib/lms-service";
 import { GET as getAdminUsers, POST as postAdminUser, PATCH as patchAdminUser } from "@/app/api/v1/admin/users/route";
 import { POST as postLogin } from "@/app/api/v1/auth/login/route";
 import { POST as postRevokeSessions } from "@/app/api/v1/auth/revoke-sessions/route";
+import { PUT as putBlobComplete } from "@/app/api/v1/video/blob-upload/route";
+import { POST as postPlaybackAuth } from "@/app/api/v1/video/playback-authorizations/route";
+import { GET as getMediaStream } from "@/app/api/v1/video/media/[assetId]/route";
 
 describe("Cross-Lambda Blob Fallback Persistence for All Users", () => {
   const originalUsers = lmsStore.users.map((u) => ({ ...u, activeSessionIds: [...u.activeSessionIds] }));
@@ -126,5 +171,47 @@ describe("Cross-Lambda Blob Fallback Persistence for All Users", () => {
     expect(revokeRes.status).toBe(200);
     const revoked = (await revokeRes.json()) as { revokedCount: number };
     expect(revoked.revokedCount).toBe(1);
+  });
+
+  it("completes private Blob video upload synchronously and streams HTTP 206 byte ranges", async () => {
+    const sampleVideo = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+    blobRawBytes.set("crr-videos/vid_l-104/demo.mp4", sampleVideo);
+
+    const compRes = await putBlobComplete(
+      new Request("http://localhost/api/v1/video/blob-upload", {
+        method: "PUT",
+        body: JSON.stringify({
+          courseId: "course-cs301",
+          lessonId: "l-104",
+          assetId: "vid_l-104",
+          blobUrl: "https://blob.vercel-storage.com/crr-videos/vid_l-104/demo.mp4",
+          pathname: "crr-videos/vid_l-104/demo.mp4",
+          fileName: "demo.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: sampleVideo.byteLength,
+        }),
+      }),
+    );
+    expect(compRes.status).toBe(200);
+
+    const playRes = await postPlaybackAuth(
+      new Request("http://localhost/api/v1/video/playback-authorizations", {
+        method: "POST",
+        body: JSON.stringify({ courseId: "course-cs301", lessonId: "l-104" }),
+      }),
+    );
+    expect(playRes.status).toBe(200);
+    const playJson = (await playRes.json()) as { streamUrl: string; hasUploadedMedia: boolean };
+    expect(playJson.hasUploadedMedia).toBe(true);
+
+    const rangeRes = await getMediaStream(
+      new Request(`http://localhost${playJson.streamUrl}`, {
+        headers: { range: "bytes=0-3" },
+      }),
+      { params: Promise.resolve({ assetId: "vid_l-104" }) },
+    );
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers.get("content-range")).toBe(`bytes 0-3/${sampleVideo.byteLength}`);
+    expect(rangeRes.headers.get("accept-ranges")).toBe("bytes");
   });
 });

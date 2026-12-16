@@ -587,7 +587,7 @@ export default function TeacherStudioPage() {
       try {
         const assetId = authData.assetId ?? `vid_${lessonId}`;
         setNotice(`Uploading "${file.name}" directly to Vercel Blob...`);
-        await uploadToVercelBlob(`crr-videos/${assetId}/${file.name}`, file, {
+        const uploaded = await uploadToVercelBlob(`crr-videos/${assetId}/${file.name}`, file, {
           access: "private",
           handleUploadUrl: authData.blobHandleUploadUrl,
           multipart: true,
@@ -595,6 +595,20 @@ export default function TeacherStudioPage() {
           onUploadProgress: (evt) => {
             setNotice(`Uploading "${file.name}" (${Math.round(evt.percentage)}%)...`);
           },
+        });
+        await fetch(authData.blobHandleUploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            courseId,
+            lessonId,
+            assetId,
+            blobUrl: uploaded.url,
+            pathname: uploaded.pathname,
+            fileName: file.name,
+            mimeType,
+            sizeBytes: file.size,
+          }),
         });
         setNotice(`Uploaded "${file.name}" directly to Vercel Blob · Lesson marked READY.`);
         await refreshTeacherData(courseId);
