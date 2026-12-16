@@ -5,6 +5,9 @@ export const metadata: Metadata = {
   title: "CRR Learn — Sir C. R. Reddy College of Engineering LMS",
   description:
     "Institution-wide learning platform for Sir C. R. Reddy College of Engineering (Autonomous), Eluru, Andhra Pradesh.",
+  icons: {
+    icon: "/images/crr-logo.png",
+  },
 };
 
 export default function RootLayout({
