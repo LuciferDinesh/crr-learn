@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell, type NavItem } from "@/components/AppShell";
+import { usePersistedTab } from "@/lib/use-persisted-tab";
 import { type CRRCourse } from "@/data/crr-demo-store";
 import {
   Shield,
@@ -96,8 +97,20 @@ interface AuditRow {
   timestamp: string;
 }
 
+const VALID_ADMIN_TABS = [
+  "overview",
+  "users",
+  "departments",
+  "approvals",
+  "catalog",
+  "reports",
+  "audit",
+  "settings",
+  "notifications",
+] as const;
+
 export default function AdminConsolePage() {
-  const [activeNav, setActiveNav] = useState("overview");
+  const [activeNav, setActiveNav] = usePersistedTab("overview", VALID_ADMIN_TABS);
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [courses, setCourses] = useState<CRRCourse[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);

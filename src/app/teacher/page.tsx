@@ -3,6 +3,7 @@
 import { upload as uploadToVercelBlob } from "@vercel/blob/client";
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell, type NavItem } from "@/components/AppShell";
+import { readUrlParam, updateUrlParams, usePersistedTab } from "@/lib/use-persisted-tab";
 import { CRR_DEPARTMENTS, type CRRCourse } from "@/data/crr-demo-store";
 import {
   LayoutDashboard,
@@ -124,8 +125,20 @@ interface AnnouncementItem {
   createdAt: string;
 }
 
+const VALID_TEACHER_TABS = [
+  "dashboard",
+  "courses",
+  "wizard",
+  "curriculum",
+  "videos",
+  "assessments",
+  "grading",
+  "learners",
+  "notifications",
+] as const;
+
 export default function TeacherStudioPage() {
-  const [activeNav, setActiveNav] = useState("dashboard");
+  const [activeNav, setActiveNav] = usePersistedTab("dashboard", VALID_TEACHER_TABS);
   const [courses, setCourses] = useState<CRRCourse[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState("course-cs301");
   const [submissions, setSubmissions] = useState<SubmissionRow[]>([]);
@@ -280,7 +293,9 @@ export default function TeacherStudioPage() {
         if (m.actor?.fullName) setFacultyName(m.actor.fullName);
         if (m.actor?.departmentCode) setFacultyMeta(`Faculty · Dept. of ${m.actor.departmentCode}`);
       }
-      await refreshTeacherData("course-cs301");
+      const savedCourseId = readUrlParam("courseId") ?? "course-cs301";
+      setSelectedCourseId(savedCourseId);
+      await refreshTeacherData(savedCourseId);
     }
     void init();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -290,6 +305,7 @@ export default function TeacherStudioPage() {
 
   async function selectCourse(courseId: string) {
     setSelectedCourseId(courseId);
+    updateUrlParams({ courseId }, true);
     await loadCourseExtras(courseId);
   }
 
@@ -312,6 +328,7 @@ export default function TeacherStudioPage() {
       setNotice(`Course ${data.course.code} created in DRAFT status.`);
       setInlineNewCourseOpen(false);
       setSelectedCourseId(data.course.id);
+      updateUrlParams({ courseId: data.course.id }, true);
       await refreshTeacherData(data.course.id);
       setActiveNav("curriculum");
     } else {

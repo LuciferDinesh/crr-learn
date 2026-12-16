@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AppShell, type NavItem } from "@/components/AppShell";
+import { readUrlParam, updateUrlParams, usePersistedTab } from "@/lib/use-persisted-tab";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import {
   CRR_COURSES,
@@ -94,9 +95,21 @@ interface SubmissionItem {
   feedback?: string;
 }
 
+const VALID_STUDENT_TABS = [
+  "home",
+  "explore",
+  "learning",
+  "player",
+  "assignments",
+  "quizzes",
+  "certificates",
+  "notifications",
+  "profile",
+] as const;
+
 export default function StudentPortalPage() {
   const router = useRouter();
-  const [activeNav, setActiveNav] = useState("home");
+  const [activeNav, setActiveNav] = usePersistedTab("home", VALID_STUDENT_TABS);
   const [search, setSearch] = useState("");
   const [deptFilter, setDeptFilter] = useState("ALL");
   const [catalog, setCatalog] = useState<CRRCourse[]>(
@@ -230,9 +243,14 @@ export default function StudentPortalPage() {
         };
         setNotifications(nfr.items);
       }
+      const urlCourseId = readUrlParam("courseId");
+      const urlLessonId = readUrlParam("lessonId");
       const initialCourse =
-        loadedCatalog.find((c) => resolvedEnrolledIds.includes(c.id)) ?? loadedCatalog[0];
+        (urlCourseId ? loadedCatalog.find((c) => c.id === urlCourseId) : undefined) ??
+        loadedCatalog.find((c) => resolvedEnrolledIds.includes(c.id)) ??
+        loadedCatalog[0];
       const initialLesson =
+        (urlLessonId ? initialCourse?.lessons.find((l) => l.id === urlLessonId) : undefined) ??
         initialCourse?.lessons.find((l) => !l.completed && l.type === "VIDEO") ??
         initialCourse?.lessons[0];
       if (initialCourse && initialLesson) {
@@ -329,6 +347,7 @@ export default function StudentPortalPage() {
     const targetLessonId = targetLesson?.id ?? "l-104";
     setPlayerCourseId(course.id);
     setActiveLessonId(targetLessonId);
+    updateUrlParams({ courseId: course.id, lessonId: targetLessonId }, true);
     if (targetLesson?.sectionTitle) {
       setExpandedSections((prev) => ({ ...prev, [targetLesson.sectionTitle]: true }));
     }
@@ -570,7 +589,7 @@ export default function StudentPortalPage() {
       searchValue={search}
       onSearchChange={(v) => {
         setSearch(v);
-        if (activeNav !== "explore") setActiveNav("explore");
+        if (activeNav !== "explore" && activeNav !== "learning") setActiveNav("explore");
       }}
     >
       {statusMessage ? (
@@ -1172,6 +1191,10 @@ export default function StudentPortalPage() {
                                       else if (l.type === "ASSIGNMENT") setActiveNav("assignments");
                                       else {
                                         setActiveLessonId(l.id);
+                                        updateUrlParams(
+                                          { tab: "player", courseId: playerCourse.id, lessonId: l.id },
+                                          true,
+                                        );
                                         void loadCourseContext(playerCourse.id, l.id);
                                         if (l.type === "VIDEO") {
                                           void requestPlayback(playerCourse.id, l.id);

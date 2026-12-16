@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { AppShell, type NavItem } from "@/components/AppShell";
+import { usePersistedTab } from "@/lib/use-persisted-tab";
 import type { CRRCourse } from "@/data/crr-demo-store";
 import {
   Compass,
@@ -34,8 +35,10 @@ interface ReportRow {
   totalEnrollments: number;
 }
 
+const VALID_COORD_TABS = ["overview", "courses", "approvals", "reports", "notifications"] as const;
+
 export default function CoordinatorPortalPage() {
-  const [activeNav, setActiveNav] = useState("overview");
+  const [activeNav, setActiveNav] = usePersistedTab("overview", VALID_COORD_TABS);
   const [courses, setCourses] = useState<CRRCourse[]>([]);
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [coordName, setCoordName] = useState("Coordinator");
