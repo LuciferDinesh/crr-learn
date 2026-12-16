@@ -115,7 +115,8 @@ export default function StudentPortalPage() {
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
   const [captionsUrl, setCaptionsUrl] = useState<string | null>(null);
   const [hasUploadedMedia, setHasUploadedMedia] = useState(false);
-  const [coursePct, setCoursePct] = useState<number>(65);
+  const [courseProgressMap, setCourseProgressMap] = useState<Record<string, number>>({});
+  const [expandedLearningCourseId, setExpandedLearningCourseId] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [theaterMode, setTheaterMode] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -193,12 +194,20 @@ export default function StudentPortalPage() {
         fetch("/api/v1/certificates"),
         fetch("/api/v1/notifications"),
       ]);
-      if (catRes.ok) setCatalog(((await catRes.json()) as { items: CRRCourse[] }).items);
+      let loadedCatalog: CRRCourse[] = CRR_COURSES.filter((c) => c.status === "PUBLISHED");
+      if (catRes.ok) {
+        loadedCatalog = ((await catRes.json()) as { items: CRRCourse[] }).items;
+        setCatalog(loadedCatalog);
+      }
+      let resolvedEnrolledIds = ["course-cs301", "course-cs304", "course-ai302"];
       if (meCheck.ok) {
         const m = (await meCheck.json()) as {
           actor?: { fullName?: string; email?: string; departmentCode?: string; enrolledCourseIds?: string[] };
         };
-        if (m.actor?.enrolledCourseIds) setEnrolledIds(m.actor.enrolledCourseIds);
+        if (m.actor?.enrolledCourseIds) {
+          resolvedEnrolledIds = m.actor.enrolledCourseIds;
+          setEnrolledIds(m.actor.enrolledCourseIds);
+        }
         if (m.actor?.email) setStudentEmail(m.actor.email);
         if (m.actor?.fullName) {
           const cleanName = m.actor.fullName.replace(/\s*\([^)]+\)$/, "");
@@ -221,10 +230,21 @@ export default function StudentPortalPage() {
         };
         setNotifications(nfr.items);
       }
-      await Promise.all([
-        loadCourseContext("course-cs301", "l-104"),
-        requestPlayback("course-cs301", "l-104"),
-      ]);
+      const initialCourse =
+        loadedCatalog.find((c) => resolvedEnrolledIds.includes(c.id)) ?? loadedCatalog[0];
+      const initialLesson =
+        initialCourse?.lessons.find((l) => !l.completed && l.type === "VIDEO") ??
+        initialCourse?.lessons[0];
+      if (initialCourse && initialLesson) {
+        setPlayerCourseId(initialCourse.id);
+        setActiveLessonId(initialLesson.id);
+        await Promise.all([
+          loadCourseContext(initialCourse.id, initialLesson.id),
+          initialLesson.type === "VIDEO"
+            ? requestPlayback(initialCourse.id, initialLesson.id)
+            : Promise.resolve(),
+        ]);
+      }
     }
     void bootstrap();
   }, [loadCourseContext, router]);
@@ -248,12 +268,44 @@ export default function StudentPortalPage() {
     return matchDept && matchQ;
   });
 
+  const enrolledCourses = catalog.filter((c) => enrolledIds.includes(c.id));
+
+  const filteredEnrolledCourses = enrolledCourses.filter((c) => {
+    const q = search.trim().toLowerCase();
+    return (
+      !q ||
+      c.title.toLowerCase().includes(q) ||
+      c.code.toLowerCase().includes(q) ||
+      c.departmentCode.toLowerCase().includes(q) ||
+      c.instructorName.toLowerCase().includes(q)
+    );
+  });
+
+  function getCoursePercent(c: CRRCourse): number {
+    const recorded = courseProgressMap[c.id];
+    if (typeof recorded === "number") return recorded;
+    if (c.lessons.length === 0) return 0;
+    const done = c.lessons.filter((l) => l.completed).length;
+    return Math.round((done / c.lessons.length) * 100);
+  }
+
   const playerCourse =
     catalog.find((c) => c.id === playerCourseId) ??
     catalog[0] ??
     (CRR_COURSES[0] as CRRCourse);
   const activeLesson =
     playerCourse.lessons.find((l) => l.id === activeLessonId) ?? playerCourse.lessons[0];
+
+  const resumeCourse =
+    enrolledCourses.find((c) => c.id === playerCourseId) ?? enrolledCourses[0] ?? playerCourse;
+  const resumeLesson =
+    resumeCourse.lessons.find((l) => !l.completed) ?? resumeCourse.lessons[0];
+  const avgEnrolledPct =
+    enrolledCourses.length > 0
+      ? Math.round(
+          enrolledCourses.reduce((acc, c) => acc + getCoursePercent(c), 0) / enrolledCourses.length,
+        )
+      : 0;
 
   async function enroll(courseId: string) {
     setErrorBanner(null);
@@ -269,27 +321,30 @@ export default function StudentPortalPage() {
     setActiveNav("learning");
   }
 
-  async function openCourseInPlayer(course: CRRCourse) {
-    const first = course.lessons[0];
-    const firstLesson = first?.id ?? "l-104";
-    const doneCount = course.lessons.filter((l) => l.completed).length;
-    setCoursePct(
-      course.lessons.length > 0 ? Math.round((doneCount / course.lessons.length) * 100) : 0,
-    );
+  async function openCourseInPlayer(course: CRRCourse, specificLessonId?: string) {
+    const targetLesson =
+      (specificLessonId
+        ? course.lessons.find((l) => l.id === specificLessonId)
+        : course.lessons[0]) ?? course.lessons[0];
+    const targetLessonId = targetLesson?.id ?? "l-104";
     setPlayerCourseId(course.id);
-    setActiveLessonId(firstLesson);
-    if (first?.sectionTitle) {
-      setExpandedSections({ [first.sectionTitle]: true });
+    setActiveLessonId(targetLessonId);
+    if (targetLesson?.sectionTitle) {
+      setExpandedSections((prev) => ({ ...prev, [targetLesson.sectionTitle]: true }));
     }
     setActiveNav("player");
-    if (!first || first.type === "VIDEO") {
-      await Promise.all([requestPlayback(course.id, firstLesson), loadCourseContext(course.id, firstLesson)]);
+    if (!targetLesson || targetLesson.type === "VIDEO") {
+      await Promise.all([
+        requestPlayback(course.id, targetLessonId),
+        loadCourseContext(course.id, targetLessonId),
+      ]);
     } else {
       setStreamUrl(null);
       setCaptionsUrl(null);
       setHasUploadedMedia(false);
       setPlaybackNotice(null);
-      await loadCourseContext(course.id, firstLesson);
+      setPlayerTab("resources");
+      await loadCourseContext(course.id, targetLessonId);
     }
   }
 
@@ -333,7 +388,8 @@ export default function StudentPortalPage() {
       });
       const data = (await res.json()) as { coursePercent?: number };
       if (res.ok && typeof data.coursePercent === "number") {
-        setCoursePct(data.coursePercent);
+        const pct = data.coursePercent;
+        setCourseProgressMap((prev) => ({ ...prev, [playerCourse.id]: pct }));
         if (completed) {
           setCatalog((prev) =>
             prev.map((c) =>
@@ -347,7 +403,7 @@ export default function StudentPortalPage() {
                 : c,
             ),
           );
-          setStatusMessage(`Lesson marked complete. Server-calculated progress: ${data.coursePercent}%`);
+          setStatusMessage(`Lesson marked complete. Server-calculated progress: ${pct}%`);
         }
       }
     },
@@ -646,16 +702,19 @@ export default function StudentPortalPage() {
           <div className="flex flex-col justify-between gap-4 rounded-2xl bg-[var(--crr-secondary)] p-5 text-white sm:flex-row sm:items-center sm:p-6">
             <div className="space-y-1.5">
               <span className="inline-block rounded-full bg-[var(--crr-primary)] px-2.5 py-0.5 text-[10px] font-semibold">
-                RESUME WATCHING · {coursePct}% COMPLETED
+                RESUME LEARNING · {getCoursePercent(resumeCourse)}% COMPLETED
               </span>
               <h2 className="text-base font-bold sm:text-lg">
-                CS301: Design &amp; Analysis of Algorithms — 3.1 Optimal Substructure
+                {resumeCourse.code}: {resumeCourse.title}
+                {resumeLesson ? ` — ${resumeLesson.title}` : ""}
               </h2>
-              <p className="text-xs text-slate-300">Paused at 14:22 / 28:40 · Prof. K. Srinivas Rao</p>
+              <p className="text-xs text-slate-300">
+                {resumeCourse.departmentCode} · {resumeCourse.instructorName} · {resumeCourse.lessons.length} Activities
+              </p>
             </div>
             <button
               type="button"
-              onClick={() => void openCourseInPlayer(playerCourse)}
+              onClick={() => void openCourseInPlayer(resumeCourse, resumeLesson?.id)}
               className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 text-xs font-semibold text-white"
             >
               <Play className="h-4 w-4" /> Resume Lesson
@@ -663,9 +722,9 @@ export default function StudentPortalPage() {
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
             {[
-              ["ENROLLED", `${enrolledIds.length} Active`, "CSE & Electives"],
-              ["AVG PROGRESS", `${coursePct}%`, "Server-verified"],
-              ["QUIZZES DUE", "1 Active", "DP Quiz 2"],
+              ["ENROLLED", `${enrolledIds.length} Active`, "Enrolled Courses"],
+              ["AVG PROGRESS", `${avgEnrolledPct}%`, "Server-verified"],
+              ["QUIZZES DUE", quiz ? "1 Active" : "0 Pending", quiz?.title ?? "Course Assessments"],
               ["CERTIFICATES", `${certs.length} Earned`, "Verified CRRE IDs"],
             ].map(([label, val, sub]) => (
               <div key={label} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
@@ -747,27 +806,160 @@ export default function StudentPortalPage() {
 
       {!selectedCourse && activeNav === "learning" ? (
         <div className="space-y-4">
-          <h1 className="text-xl font-bold sm:text-2xl">My Enrolled Courses</h1>
-          {catalog
-            .filter((c) => enrolledIds.includes(c.id))
-            .map((c) => (
-              <div key={c.id} className="flex flex-col justify-between gap-4 rounded-xl border border-[var(--crr-border)] bg-white p-5 sm:flex-row sm:items-center">
-                <div className="space-y-1">
-                  <span className="text-[11px] font-semibold text-[var(--crr-primary)]">{c.departmentCode} · {c.instructorName}</span>
-                  <h2 className="text-base font-bold">{c.code}: {c.title}</h2>
-                  <p className="text-xs text-[var(--crr-text-muted)]">
-                    {c.id === "course-cs301" ? coursePct : c.avgCompletion}% server-verified completion
-                  </p>
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div>
+              <h1 className="text-xl font-bold sm:text-2xl">My Enrolled Courses</h1>
+              <p className="text-xs text-[var(--crr-text-muted)]">
+                {enrolledCourses.length} active course{enrolledCourses.length === 1 ? "" : "s"} · Expand curriculum or launch the player
+              </p>
+            </div>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter enrolled courses..."
+              className="rounded-lg border border-[var(--crr-border)] bg-white px-3 py-2 text-xs lg:hidden"
+            />
+          </div>
+
+          {filteredEnrolledCourses.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--crr-border)] bg-white p-6 text-center text-xs text-[var(--crr-text-muted)]">
+              <p>No enrolled courses match your filter.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setActiveNav("explore");
+                }}
+                className="mt-3 rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white"
+              >
+                Explore Courses →
+              </button>
+            </div>
+          ) : null}
+
+          {filteredEnrolledCourses.map((c) => {
+            const pct = getCoursePercent(c);
+            const doneCount = c.lessons.filter((l) => l.completed).length;
+            const sections = groupLessonsBySection(c.lessons);
+            const isDrawerOpen = expandedLearningCourseId === c.id;
+
+            return (
+              <div
+                key={c.id}
+                className="overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white shadow-sm"
+              >
+                <div className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-semibold text-[var(--crr-primary)]">
+                        {c.departmentCode} · {c.instructorName}
+                      </span>
+                      <span className="rounded-full bg-[var(--crr-bg-canvas)] px-2 py-0.5 font-medium text-[var(--crr-text-muted)]">
+                        {sections.length} {sections.length === 1 ? "Section" : "Sections"} · {c.lessons.length}{" "}
+                        {c.lessons.length === 1 ? "Lesson" : "Lessons"}
+                      </span>
+                    </div>
+                    <h2 className="text-base font-bold">{c.code}: {c.title}</h2>
+                    <div className="max-w-md space-y-1">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--crr-bg-subtle)]">
+                        <div
+                          className="h-full rounded-full bg-[var(--crr-primary)] transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <p className="text-xs text-[var(--crr-text-muted)]">
+                        {pct}% server-verified completion ({doneCount}/{c.lessons.length} lessons completed)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedLearningCourseId(isDrawerOpen ? null : c.id)
+                      }
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[var(--crr-border)] px-4 py-2 text-xs font-semibold hover:border-[var(--crr-primary)] hover:text-[var(--crr-primary)]"
+                    >
+                      {isDrawerOpen ? (
+                        <ChevronDown className="h-4 w-4" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4" />
+                      )}
+                      Curriculum
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openCourseInPlayer(c)}
+                      className="min-h-[44px] rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[var(--crr-primary-dark)]"
+                    >
+                      ▶ Open Player
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void openCourseInPlayer(c)}
-                  className="min-h-[44px] rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 text-xs font-semibold text-white"
-                >
-                  ▶ Open Player
-                </button>
+
+                {isDrawerOpen ? (
+                  <div className="divide-y divide-[var(--crr-border)] border-t border-[var(--crr-border)] bg-[var(--crr-bg-canvas)]">
+                    {sections.map((sec) => {
+                      const key = `learning:${c.id}:${sec.sectionTitle}`;
+                      const isOpen = expandedSections[key] ?? sec.index === 1;
+                      return (
+                        <div key={key}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedSections((prev) => ({ ...prev, [key]: !isOpen }))
+                            }
+                            className="flex w-full items-center justify-between px-5 py-2.5 text-left text-xs font-bold text-[var(--crr-secondary)] hover:bg-white/60"
+                          >
+                            <span className="flex items-center gap-2">
+                              {isOpen ? (
+                                <ChevronDown className="h-4 w-4 text-[var(--crr-primary)]" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 text-[var(--crr-text-muted)]" />
+                              )}
+                              Section {sec.index}: {sec.sectionTitle}
+                            </span>
+                            <span className="text-[11px] font-medium text-[var(--crr-text-muted)]">
+                              {sec.items.length} lessons
+                            </span>
+                          </button>
+                          {isOpen ? (
+                            <div className="divide-y divide-[var(--crr-border)]/70 bg-white">
+                              {sec.items.map((l, idx) => (
+                                <button
+                                  key={l.id}
+                                  type="button"
+                                  onClick={() => {
+                                    if (l.type === "QUIZ") setActiveNav("quizzes");
+                                    else if (l.type === "ASSIGNMENT") setActiveNav("assignments");
+                                    else void openCourseInPlayer(c, l.id);
+                                  }}
+                                  className="flex w-full items-center justify-between px-6 py-2.5 text-left text-xs hover:bg-[var(--crr-primary-soft)]/50"
+                                >
+                                  <span className="flex items-center gap-2 font-medium">
+                                    {l.completed ? (
+                                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--crr-success)]" />
+                                    ) : (
+                                      <PlayCircle className="h-3.5 w-3.5 text-[var(--crr-primary)]" />
+                                    )}
+                                    {idx + 1}. {l.title}
+                                  </span>
+                                  <span className="text-[11px] text-[var(--crr-text-muted)]">
+                                    {l.type} · {l.duration}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </div>
-            ))}
+            );
+          })}
         </div>
       ) : null}
 
@@ -895,12 +1087,7 @@ export default function StudentPortalPage() {
             {(() => {
               const sections = groupLessonsBySection(playerCourse.lessons);
               const completedTotal = playerCourse.lessons.filter((l) => l.completed).length;
-              const computedPct =
-                playerCourse.lessons.length > 0
-                  ? Math.round((completedTotal / playerCourse.lessons.length) * 100)
-                  : 0;
-              const shownPct =
-                playerCourse.id === "course-cs301" ? Math.max(coursePct, computedPct) : computedPct || coursePct;
+              const shownPct = getCoursePercent(playerCourse);
               const allExpanded = sections.every(
                 (s) => expandedSections[s.sectionTitle] ?? (s.items.some((l) => l.id === activeLessonId) || s.index === 1),
               );
