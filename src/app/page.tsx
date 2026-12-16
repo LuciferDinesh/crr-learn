@@ -129,7 +129,7 @@ export default function SignInPage() {
         </div>
 
         <p className="mt-8 text-xs text-slate-300">
-          Scope: Video Lectures, Resources, Quizzes, Assignments &amp; Verified Certificates · Attendance &amp; Timetable excluded.
+          Scope: Video Lectures, Resources, Quizzes &amp; Assignments · Attendance &amp; Timetable excluded.
         </p>
       </section>
 

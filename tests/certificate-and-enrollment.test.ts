@@ -19,8 +19,14 @@ vi.mock("@/lib/auth", () => ({
 
 import { GET as getCert, POST as postCert, PATCH as patchCert } from "@/app/api/v1/certificates/route";
 import { POST as postCohortEnroll } from "@/app/api/v1/admin/enrollments/route";
+import {
+  GET as getDepts,
+  POST as postDepts,
+  PATCH as patchDepts,
+  DELETE as deleteDepts,
+} from "@/app/api/v1/admin/departments/route";
 
-describe("Certificate Lifecycle & Cohort Enrollment", () => {
+describe("Department/Category CRUD, Cohort Enrollment & Certification Removal", () => {
   beforeEach(() => {
     mockActor = {
       userId: "user-student-1",
@@ -34,25 +40,16 @@ describe("Certificate Lifecycle & Cohort Enrollment", () => {
     };
   });
 
-  it("denies certificate claim for unenrolled course and allows eligible CS301 claim", async () => {
-    const denied = await postCert(
-      new Request("http://localhost/api/v1/certificates", {
-        method: "POST",
-        body: JSON.stringify({ courseId: "course-ec402" }),
-      }),
-    );
-    expect(denied.status).toBe(403);
-
-    const ok = await postCert(
-      new Request("http://localhost/api/v1/certificates", {
-        method: "POST",
-        body: JSON.stringify({ courseId: "course-cs301" }),
-      }),
-    );
-    expect(ok.status).toBe(200);
+  it("returns 410 Gone for disabled certification endpoints", async () => {
+    const g = await getCert();
+    const p = await postCert();
+    const pt = await patchCert();
+    expect(g.status).toBe(410);
+    expect(p.status).toBe(410);
+    expect(pt.status).toBe(410);
   });
 
-  it("denies student from bulk cohort enrollment and revoking certificates; allows Admin", async () => {
+  it("denies student from bulk cohort enrollment and department mutations; allows Admin full CRUD", async () => {
     const stuEnroll = await postCohortEnroll(
       new Request("http://localhost/api/v1/admin/enrollments", {
         method: "POST",
@@ -61,16 +58,13 @@ describe("Certificate Lifecycle & Cohort Enrollment", () => {
     );
     expect(stuEnroll.status).toBe(403);
 
-    const stuRevoke = await patchCert(
-      new Request("http://localhost/api/v1/certificates", {
-        method: "PATCH",
-        body: JSON.stringify({
-          verificationCode: "CRRE-2026-CS201-0411",
-          reason: "Unauthorized test",
-        }),
+    const stuDept = await postDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "POST",
+        body: JSON.stringify({ entity: "department", code: "AIML", name: "AI & ML" }),
       }),
     );
-    expect(stuRevoke.status).toBe(403);
+    expect(stuDept.status).toBe(403);
 
     mockActor = {
       userId: "user-admin-1",
@@ -91,47 +85,72 @@ describe("Certificate Lifecycle & Cohort Enrollment", () => {
     );
     expect(admEnroll.status).toBe(200);
 
-    const admRevoke = await patchCert(
-      new Request("http://localhost/api/v1/certificates", {
-        method: "PATCH",
+    // Department CRUD
+    const createDept = await postDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "POST",
         body: JSON.stringify({
-          verificationCode: "CRRE-2026-CS201-0411",
-          reason: "Reissued with updated course code",
+          entity: "department",
+          code: "CSBS",
+          name: "Computer Science & Business Systems",
+          nba: true,
         }),
       }),
     );
-    expect(admRevoke.status).toBe(200);
-    const revJson = (await admRevoke.json()) as { certificate: { status: string } };
-    expect(revJson.certificate.status).toBe("REVOKED");
-  });
+    expect(createDept.status).toBe(201);
 
-  it("issues and lists certificates using each student's actual roll number", async () => {
-    mockActor = {
-      userId: "user-student-csc-1",
-      email: "23b81a4623@gmail.com",
-      fullName: "Dinesh (23B81A4623)",
-      rollOrEmpId: "23B81A4623",
-      departmentCode: "CSC",
-      roles: ["STUDENT"],
-      assignedCourseIds: [],
-      enrolledCourseIds: ["course-cs301"],
-      scopedDepartmentCodes: [],
-    };
-
-    const issueRes = await postCert(
-      new Request("http://localhost/api/v1/certificates", {
-        method: "POST",
-        body: JSON.stringify({ courseId: "course-cs301" }),
+    const updateDept = await patchDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "PATCH",
+        body: JSON.stringify({
+          entity: "department",
+          originalCode: "CSBS",
+          name: "CSE (Business Systems)",
+          nba: false,
+        }),
       }),
     );
-    expect([200, 201]).toContain(issueRes.status);
-    const issueJson = (await issueRes.json()) as { certificate: { rollNo: string } };
-    expect(issueJson.certificate.rollNo).toBe("23B81A4623");
+    expect(updateDept.status).toBe(200);
 
-    const listRes = await getCert();
-    expect(listRes.status).toBe(200);
-    const listJson = (await listRes.json()) as { items: Array<{ rollNo: string }> };
-    expect(listJson.items.some((c) => c.rollNo === "23B81A4623")).toBe(true);
-    expect(listJson.items.some((c) => c.rollNo === "22B81A0512")).toBe(false);
+    const listDepts = await (await getDepts()).json();
+    expect(
+      (listDepts.departments as Array<{ code: string; name: string }>).some(
+        (d) => d.code === "CSBS" && d.name === "CSE (Business Systems)",
+      ),
+    ).toBe(true);
+
+    const delDept = await deleteDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "DELETE",
+        body: JSON.stringify({ entity: "department", code: "CSBS" }),
+      }),
+    );
+    expect(delDept.status).toBe(200);
+
+    // Category CRUD
+    const createCat = await postDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "POST",
+        body: JSON.stringify({ entity: "category", name: "Aptitude Lab" }),
+      }),
+    );
+    expect(createCat.status).toBe(201);
+    const catJson = (await createCat.json()) as { category: { id: string } };
+
+    const updateCat = await patchDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "PATCH",
+        body: JSON.stringify({ entity: "category", id: catJson.category.id, name: "Placement Lab" }),
+      }),
+    );
+    expect(updateCat.status).toBe(200);
+
+    const delCat = await deleteDepts(
+      new Request("http://localhost/api/v1/admin/departments", {
+        method: "DELETE",
+        body: JSON.stringify({ entity: "category", id: catJson.category.id }),
+      }),
+    );
+    expect(delCat.status).toBe(200);
   });
 });

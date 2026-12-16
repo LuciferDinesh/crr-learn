@@ -375,3 +375,64 @@ export async function PATCH(req: Request) {
     },
   });
 }
+
+export async function DELETE(req: Request) {
+  const requestId = crypto.randomUUID();
+  const actor = await getServerActor();
+  if (!hasAnyRole(actor, ["COLLEGE_ADMIN", "SUPER_ADMIN"])) {
+    return NextResponse.json({ error: "Forbidden", requestId }, { status: 403 });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const body = (await req.json().catch(() => ({}))) as { userId?: string };
+  const userId = searchParams.get("userId") ?? body.userId;
+  if (!userId) {
+    return NextResponse.json({ error: "Missing userId", requestId }, { status: 400 });
+  }
+  if (userId === actor.userId) {
+    return NextResponse.json(
+      { error: "You cannot delete the currently signed-in Admin account.", requestId },
+      { status: 400 },
+    );
+  }
+
+  await ensureFallbackStateLoaded(true);
+
+  if (isDatabaseConfigured()) {
+    try {
+      const deletedDb = await getPrisma().user.delete({ where: { id: userId } });
+      lmsStore.users = lmsStore.users.filter((u) => u.id !== deletedDb.id);
+      lmsStore.enrollments.delete(deletedDb.id);
+      recordAuditEvent({
+        actorId: actor.userId,
+        action: "USER_DELETED",
+        resource: "User",
+        resourceId: deletedDb.id,
+        outcome: "SUCCESS",
+        requestId,
+      });
+      return NextResponse.json({ ok: true, requestId, deletedUserId: deletedDb.id });
+    } catch {
+      return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
+    }
+  }
+
+  const idx = lmsStore.users.findIndex((u) => u.id === userId);
+  if (idx < 0) {
+    return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
+  }
+  const [removed] = lmsStore.users.splice(idx, 1);
+  lmsStore.enrollments.delete(userId);
+  await saveFallbackState();
+
+  recordAuditEvent({
+    actorId: actor.userId,
+    action: "USER_DELETED",
+    resource: "User",
+    resourceId: removed?.id ?? userId,
+    outcome: "SUCCESS",
+    requestId,
+  });
+
+  return NextResponse.json({ ok: true, requestId, deletedUserId: userId });
+}

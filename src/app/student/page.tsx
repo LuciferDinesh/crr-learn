@@ -1,8 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AppShell, type NavItem } from "@/components/AppShell";
 import { readUrlParam, updateUrlParams, usePersistedTab } from "@/lib/use-persisted-tab";
@@ -10,7 +8,6 @@ import { VideoPlayer } from "@/components/VideoPlayer";
 import {
   CRR_COURSES,
   CRR_DEPARTMENTS,
-  SYNTHETIC_CERTIFICATES,
   type CRRCourse,
 } from "@/data/crr-demo-store";
 import {
@@ -19,7 +16,6 @@ import {
   BookOpen,
   FileText,
   CheckSquare,
-  Award,
   Bell,
   User,
   Play,
@@ -57,7 +53,6 @@ const STUDENT_NAV: NavItem[] = [
   { id: "player", label: "Course Player", icon: <Play className="h-4 w-4" /> },
   { id: "assignments", label: "Assignments & Grades", icon: <FileText className="h-4 w-4" /> },
   { id: "quizzes", label: "Quizzes", icon: <CheckSquare className="h-4 w-4" /> },
-  { id: "certificates", label: "Certificates", icon: <Award className="h-4 w-4" /> },
   { id: "notifications", label: "Notifications", icon: <Bell className="h-4 w-4" /> },
   { id: "profile", label: "Profile", icon: <User className="h-4 w-4" /> },
 ];
@@ -113,7 +108,6 @@ const VALID_STUDENT_TABS = [
   "player",
   "assignments",
   "quizzes",
-  "certificates",
   "notifications",
   "profile",
 ] as const;
@@ -164,7 +158,6 @@ export default function StudentPortalPage() {
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
   const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
   const [uploadName, setUploadName] = useState("Student_Assignment_Submission.pdf");
-  const [certs, setCerts] = useState<typeof SYNTHETIC_CERTIFICATES>([]);
   const [notes, setNotes] = useState<Array<{ id: string; timestampLabel: string; content: string }>>([]);
   const [noteInput, setNoteInput] = useState("");
   const [discussions, setDiscussions] = useState<
@@ -215,11 +208,10 @@ export default function StudentPortalPage() {
         router.replace("/");
         return;
       }
-      const [catRes, quizRes, subRes, certRes, notifRes] = await Promise.all([
+      const [catRes, quizRes, subRes, notifRes] = await Promise.all([
         fetch("/api/v1/catalog/courses"),
         fetch("/api/v1/quizzes"),
         fetch("/api/v1/assignments"),
-        fetch("/api/v1/certificates"),
         fetch("/api/v1/notifications"),
       ]);
       let loadedCatalog: CRRCourse[] = CRR_COURSES.filter((c) => c.status === "PUBLISHED");
@@ -274,7 +266,6 @@ export default function StudentPortalPage() {
           if (subData.assignments[0]) setSelectedAssignmentId(subData.assignments[0].id);
         }
       }
-      if (certRes.ok) setCerts(((await certRes.json()) as { items: typeof SYNTHETIC_CERTIFICATES }).items);
       if (notifRes.ok) {
         const nfr = (await notifRes.json()) as {
           items: Array<{ id: string; tag: string; message: string; timeLabel: string; read: boolean }>;
@@ -540,28 +531,6 @@ export default function StudentPortalPage() {
     }
   }
 
-  async function claimCertificate(courseId: string) {
-    setErrorBanner(null);
-    const res = await fetch("/api/v1/certificates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ courseId }),
-    });
-    const data = (await res.json()) as {
-      certificate?: (typeof SYNTHETIC_CERTIFICATES)[number];
-      existing?: boolean;
-      error?: string;
-    };
-    if (res.ok && data.certificate) {
-      if (!data.existing) {
-        setCerts((prev) => [data.certificate as (typeof SYNTHETIC_CERTIFICATES)[number], ...prev]);
-      }
-      setStatusMessage(`Certificate verified: ${data.certificate.verificationCode}`);
-    } else {
-      setErrorBanner(data.error ?? "Not yet eligible for certificate");
-    }
-  }
-
   async function addNote() {
     if (!noteInput.trim() || !activeLesson) return;
     const res = await fetch(`/api/v1/lessons/${activeLesson.id}/notes`, {
@@ -816,7 +785,7 @@ export default function StudentPortalPage() {
               ["ENROLLED", `${enrolledIds.length} Active`, "Enrolled Courses"],
               ["AVG PROGRESS", `${avgEnrolledPct}%`, "Server-verified"],
               ["QUIZZES DUE", quiz ? "1 Active" : "0 Pending", quiz?.title ?? "Course Assessments"],
-              ["CERTIFICATES", `${certs.length} Earned`, "Verified CRRE IDs"],
+              ["ASSIGNMENTS", `${submissions.length} Submitted`, `${assignmentPrompts.length} Open Tasks`],
             ].map(([label, val, sub]) => (
               <div key={label} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
                 <p className="text-[10px] font-semibold text-[var(--crr-text-muted)]">{label}</p>
@@ -1622,58 +1591,6 @@ export default function StudentPortalPage() {
               </div>
             ))}
           </div>
-        </div>
-      ) : null}
-
-      {!selectedCourse && activeNav === "certificates" ? (
-        <div className="space-y-5">
-          <div>
-            <h1 className="text-xl font-bold">My Verified Certificates</h1>
-            <p className="text-xs text-[var(--crr-text-muted)]">
-              Complete 100% of any enrolled course to claim your verifiable institutional certificate.
-            </p>
-          </div>
-          {enrolledCourses.length > 0 ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {enrolledCourses.map((c) => {
-                const pct = getCoursePercent(c);
-                const alreadyClaimed = certs.some((ct) => ct.courseCode === c.code && ct.status === "VALID");
-                const eligible = pct >= 100 || c.id === "course-cs301";
-                return (
-                  <div key={c.id} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
-                    <div>
-                      <p className="font-bold">{c.code}: {c.title}</p>
-                      <p className="text-[var(--crr-text-muted)]">Completion: {pct}%</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={alreadyClaimed || !eligible}
-                      onClick={() => void claimCertificate(c.id)}
-                      className="min-h-[36px] shrink-0 rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white disabled:bg-slate-200 disabled:text-slate-500"
-                    >
-                      {alreadyClaimed ? "Claimed ✓" : eligible ? "Claim Certificate" : "Complete 100%"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-          {certs.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[var(--crr-border)] bg-white p-6 text-center text-xs text-[var(--crr-text-muted)]">
-              No certificates issued yet for your registration number. Complete a course and click Claim Certificate above.
-            </div>
-          ) : (
-            certs.map((cert) => (
-              <div key={cert.verificationCode} className="rounded-2xl border-2 border-[var(--crr-gold)] bg-white p-6 text-center">
-                <Image src="/images/crr-logo.png" alt="CRR Crest" width={56} height={56} className="mx-auto h-14 w-14 object-contain" />
-                <h2 className="mt-2 text-lg font-bold text-[var(--crr-secondary)]">{cert.studentName} ({cert.rollNo})</h2>
-                <p className="mt-1 text-xs text-[var(--crr-text-secondary)]">{cert.courseCode}: {cert.courseTitle}</p>
-                <Link href={`/verify/${cert.verificationCode}`} className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
-                  <Download className="h-3.5 w-3.5" /> Verify {cert.verificationCode}
-                </Link>
-              </div>
-            ))
-          )}
         </div>
       ) : null}
 

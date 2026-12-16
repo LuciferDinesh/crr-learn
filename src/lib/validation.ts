@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { lmsStore } from "./lms-service";
 
-export const deptCodeEnum = z.enum([
+const DEFAULT_DEPT_CODES = [
   "CSE",
   "CSM",
   "CAD",
@@ -12,7 +13,18 @@ export const deptCodeEnum = z.enum([
   "CIV",
   "FED",
   "MBA",
-]);
+];
+
+export const deptCodeEnum = z
+  .string()
+  .trim()
+  .transform((v) => v.toUpperCase())
+  .refine(
+    (code) =>
+      DEFAULT_DEPT_CODES.includes(code) ||
+      lmsStore.departments.some((d) => d.code.toUpperCase() === code),
+    { message: "Unknown CRR department code" },
+  );
 
 export const createCourseSchema = z.object({
   code: z

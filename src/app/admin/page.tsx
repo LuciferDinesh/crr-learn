@@ -17,13 +17,13 @@ import {
   Download,
   UserPlus,
   LogOut,
-  Award,
   Archive,
   Pencil,
   Eye,
   EyeOff,
   Save,
   X,
+  Plus,
   GraduationCap,
   Folder,
   FolderOpen,
@@ -39,7 +39,7 @@ const ADMIN_NAV: NavItem[] = [
   { id: "departments", label: "Depts & Categories", icon: <Building2 className="h-4 w-4" /> },
   { id: "approvals", label: "Course Approvals", icon: <CheckSquare className="h-4 w-4" /> },
   { id: "catalog", label: "Catalog & Lifecycle", icon: <BookOpen className="h-4 w-4" /> },
-  { id: "reports", label: "Reports & Certs", icon: <FileSpreadsheet className="h-4 w-4" /> },
+  { id: "reports", label: "Reports & Analytics", icon: <FileSpreadsheet className="h-4 w-4" /> },
   { id: "audit", label: "Audit Logs", icon: <Activity className="h-4 w-4" /> },
   { id: "settings", label: "Platform Settings", icon: <Settings className="h-4 w-4" /> },
 ];
@@ -86,22 +86,11 @@ interface CategoryItem {
   name: string;
 }
 
-interface CertificateRow {
-  verificationCode: string;
-  studentName: string;
-  rollNo: string;
-  courseCode: string;
-  courseTitle: string;
-  issuedAt: string;
-  status: string;
-}
-
 interface PlatformSettingsState {
   requireAdminApproval: boolean;
   videoProvider: "CRR Native Stream" | "Mux" | "Cloudflare Stream";
   signedPlaybackTtlMinutes: number;
   retentionAcademicYears: number;
-  certificateSignatory: string;
 }
 
 interface AuditRow {
@@ -132,7 +121,6 @@ export default function AdminConsolePage() {
   const [courses, setCourses] = useState<CRRCourse[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [certificates, setCertificates] = useState<CertificateRow[]>([]);
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
   const [settings, setSettings] = useState<PlatformSettingsState>({
@@ -140,7 +128,6 @@ export default function AdminConsolePage() {
     videoProvider: "CRR Native Stream",
     signedPlaybackTtlMinutes: 15,
     retentionAcademicYears: 5,
-    certificateSignatory: "Principal, Sir C. R. Reddy College of Engineering",
   });
 
   const [adminName, setAdminName] = useState("College Admin");
@@ -198,16 +185,41 @@ export default function AdminConsolePage() {
   const [csvAutoEnroll, setCsvAutoEnroll] = useState(true);
   const [csvEnrollCourseId, setCsvEnrollCourseId] = useState("");
 
-  // Category & Certificate Revocation
+  // Department & Category CRUD state
+  const [newDeptCode, setNewDeptCode] = useState("");
+  const [newDeptName, setNewDeptName] = useState("");
+  const [newDeptNba, setNewDeptNba] = useState(false);
+  const [editingDeptCode, setEditingDeptCode] = useState<string | null>(null);
+  const [editDeptCode, setEditDeptCode] = useState("");
+  const [editDeptName, setEditDeptName] = useState("");
+  const [editDeptNba, setEditDeptNba] = useState(false);
+
   const [newCategoryName, setNewCategoryName] = useState("");
-  const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editCatName, setEditCatName] = useState("");
+
+  // Course Catalog CRUD state
+  const [newCourseCode, setNewCourseCode] = useState("");
+  const [newCourseTitle, setNewCourseTitle] = useState("");
+  const [newCourseDept, setNewCourseDept] = useState("CSE");
+  const [newCourseSem, setNewCourseSem] = useState("Sem V");
+  const [newCourseLevel, setNewCourseLevel] = useState<"Beginner" | "Intermediate" | "Advanced">("Intermediate");
+  const [newCourseDesc, setNewCourseDesc] = useState("");
+  const [newCoursePublish, setNewCoursePublish] = useState(true);
+  const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
+  const [editCourseTitle, setEditCourseTitle] = useState("");
+  const [editCourseDept, setEditCourseDept] = useState("CSE");
+  const [editCourseSem, setEditCourseSem] = useState("Sem V");
+  const [editCourseLevel, setEditCourseLevel] = useState<"Beginner" | "Intermediate" | "Advanced">("Intermediate");
+  const [editCourseDesc, setEditCourseDesc] = useState("");
+  const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
 
   const refreshAdmin = useCallback(async () => {
-    const [uRes, cRes, dRes, certRes, aRes, sRes, rRes] = await Promise.all([
+    const [uRes, cRes, dRes, aRes, sRes, rRes] = await Promise.all([
       fetch("/api/v1/admin/users"),
       fetch("/api/v1/teacher/courses"),
       fetch("/api/v1/admin/departments"),
-      fetch("/api/v1/certificates"),
       fetch("/api/v1/audit"),
       fetch("/api/v1/admin/settings"),
       fetch("/api/v1/reports"),
@@ -228,10 +240,6 @@ export default function AdminConsolePage() {
       };
       setDepartments(d.departments);
       setCategories(d.categories);
-    }
-    if (certRes.ok) {
-      const cert = (await certRes.json()) as { items: CertificateRow[] };
-      setCertificates(cert.items);
     }
     if (aRes.ok) {
       const a = (await aRes.json()) as { items: AuditRow[] };
@@ -509,17 +517,194 @@ export default function AdminConsolePage() {
     }
   }
 
+  async function deleteUserAccount(userId: string, fullName: string) {
+    const res = await fetch(`/api/v1/admin/users?userId=${encodeURIComponent(userId)}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setConfirmDeleteUserId(null);
+      setReviewOutcome(`Removed user account ${fullName} (audited).`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to delete user");
+    }
+  }
+
+  async function createDepartment() {
+    if (!newDeptCode.trim() || !newDeptName.trim()) return;
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entity: "department",
+        code: newDeptCode.trim().toUpperCase(),
+        name: newDeptName.trim(),
+        nba: newDeptNba,
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setNewDeptCode("");
+      setNewDeptName("");
+      setNewDeptNba(false);
+      setReviewOutcome("Added new institutional department.");
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to add department");
+    }
+  }
+
+  async function saveDepartmentEdit(originalCode: string) {
+    if (!editDeptCode.trim() || !editDeptName.trim()) return;
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entity: "department",
+        originalCode,
+        code: editDeptCode.trim().toUpperCase(),
+        name: editDeptName.trim(),
+        nba: editDeptNba,
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setEditingDeptCode(null);
+      setReviewOutcome(`Updated department ${editDeptCode.trim().toUpperCase()}.`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to update department");
+    }
+  }
+
+  async function deleteDepartment(code: string) {
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entity: "department", code }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setReviewOutcome(`Deleted department ${code}.`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to delete department");
+    }
+  }
+
   async function createCategory() {
     if (!newCategoryName.trim()) return;
     const res = await fetch("/api/v1/admin/departments", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newCategoryName.trim() }),
+      body: JSON.stringify({ entity: "category", name: newCategoryName.trim() }),
     });
     if (res.ok) {
       setNewCategoryName("");
       setReviewOutcome("Added new institutional course category.");
       await refreshAdmin();
+    }
+  }
+
+  async function saveCategoryEdit(id: string) {
+    if (!editCatName.trim()) return;
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entity: "category", id, name: editCatName.trim() }),
+    });
+    if (res.ok) {
+      setEditingCatId(null);
+      setEditCatName("");
+      setReviewOutcome("Updated course category.");
+      await refreshAdmin();
+    }
+  }
+
+  async function deleteCategory(id: string) {
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entity: "category", id }),
+    });
+    if (res.ok) {
+      setReviewOutcome("Removed course category.");
+      await refreshAdmin();
+    }
+  }
+
+  async function createAdminCourse() {
+    if (!newCourseCode.trim() || !newCourseTitle.trim() || newCourseDesc.trim().length < 20) {
+      setReviewOutcome("Enter a valid Course Code, Title, and Description (min 20 characters).");
+      return;
+    }
+    const res = await fetch("/api/v1/teacher/courses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: newCourseCode.trim().toUpperCase(),
+        title: newCourseTitle.trim(),
+        departmentCode: newCourseDept,
+        semester: newCourseSem.trim() || "Sem V",
+        level: newCourseLevel,
+        description: newCourseDesc.trim(),
+      }),
+    });
+    const data = (await res.json()) as { course?: CRRCourse; error?: string };
+    if (res.ok && data.course) {
+      if (newCoursePublish) {
+        await fetch("/api/v1/admin/courses", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ courseId: data.course.id, status: "PUBLISHED" }),
+        });
+      }
+      setNewCourseCode("");
+      setNewCourseTitle("");
+      setNewCourseDesc("");
+      setReviewOutcome(`Created course ${data.course.code}: ${data.course.title}.`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to create course");
+    }
+  }
+
+  async function saveCourseEdit(courseId: string) {
+    const res = await fetch("/api/v1/teacher/courses", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPDATE",
+        courseId,
+        title: editCourseTitle.trim(),
+        departmentCode: editCourseDept,
+        semester: editCourseSem.trim(),
+        level: editCourseLevel,
+        description: editCourseDesc.trim(),
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setEditingCourseId(null);
+      setReviewOutcome(`Updated course details for ${courseId}.`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to update course");
+    }
+  }
+
+  async function deleteAdminCourse(courseId: string) {
+    const res = await fetch(`/api/v1/teacher/courses?courseId=${encodeURIComponent(courseId)}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setConfirmDeleteCourseId(null);
+      setReviewOutcome(`Deleted course ${courseId} (audited).`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to delete course");
     }
   }
 
@@ -583,19 +768,6 @@ export default function AdminConsolePage() {
       await refreshAdmin();
     } else {
       setReviewOutcome(data.error ?? "Cohort enrollment failed");
-    }
-  }
-
-  async function revokeCertificate(verificationCode: string) {
-    const reason = revokeReasons[verificationCode] || "Academic misconduct or grade revision";
-    const res = await fetch("/api/v1/certificates", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ verificationCode, reason }),
-    });
-    if (res.ok) {
-      setReviewOutcome(`Certificate ${verificationCode} marked REVOKED (audited).`);
-      await refreshAdmin();
     }
   }
 
@@ -703,6 +875,26 @@ export default function AdminConsolePage() {
             >
               <LogOut className="h-3 w-3" /> Revoke Sessions ({u.activeSessionCount ?? 0})
             </button>
+            {currentAdminId !== u.id ? (
+              confirmDeleteUserId === u.id ? (
+                <button
+                  type="button"
+                  onClick={() => void deleteUserAccount(u.id, u.fullName)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-white"
+                >
+                  Confirm Delete
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteUserId(u.id)}
+                  aria-label={`Delete ${u.fullName}`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] px-2 py-1.5 font-semibold text-[var(--crr-text-muted)] hover:border-[var(--crr-error)] hover:text-[var(--crr-error)]"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )
+            ) : null}
           </div>
         </div>
 
@@ -871,7 +1063,7 @@ export default function AdminConsolePage() {
               ["TOTAL ACCOUNTS", `${users.length} Active`, "Institutional Roster"],
               ["PUBLISHED", `${courses.filter((c) => c.status === "PUBLISHED").length}`, "Live in Catalog"],
               ["IN REVIEW", `${pendingCourses.length}`, "Pending Approval"],
-              ["CERTIFICATES", `${certificates.filter((c) => c.status === "VALID").length}`, "Valid Issued"],
+              ["ENROLLMENTS", `${courses.reduce((s, c) => s + c.enrolledCount, 0)}`, "Active Course Seats"],
             ].map(([l, v, s]) => (
               <div key={l} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
                 <p className="text-[10px] font-semibold text-[var(--crr-text-muted)]">{l}</p>
@@ -1299,34 +1491,182 @@ export default function AdminConsolePage() {
 
       {activeNav === "departments" ? (
         <div className="space-y-5">
-          <h1 className="text-xl font-bold">Departments (JNTUK R23) &amp; Categories</h1>
+          <h1 className="text-xl font-bold">Departments (JNTUK R23) &amp; Categories — CRUD</h1>
+
+          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs space-y-3">
+            <p className="flex items-center gap-1.5 text-sm font-bold">
+              <Plus className="h-4 w-4 text-[var(--crr-primary)]" /> Add New Department
+            </p>
+            <div className="grid gap-2 sm:grid-cols-4">
+              <input
+                value={newDeptCode}
+                onChange={(e) => setNewDeptCode(e.target.value)}
+                placeholder="Code (e.g. CSBS)"
+                maxLength={10}
+                className="rounded-lg border border-[var(--crr-border)] px-3 py-2 uppercase"
+              />
+              <input
+                value={newDeptName}
+                onChange={(e) => setNewDeptName(e.target.value)}
+                placeholder="Full Department Name"
+                className="rounded-lg border border-[var(--crr-border)] px-3 py-2 sm:col-span-2"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={newDeptNba}
+                    onChange={(e) => setNewDeptNba(e.target.checked)}
+                  />
+                  NBA
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void createDepartment()}
+                  className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white"
+                >
+                  + Add Dept
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
-            {departments.map((d) => (
-              <div key={d.code} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold">{d.code} — {d.name}</span>
-                  {d.nba ? (
-                    <span className="rounded-full bg-[var(--crr-success-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crr-success)]">NBA</span>
+            {departments.map((d) => {
+              const isEditingDept = editingDeptCode === d.code;
+              return (
+                <div key={d.code} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold">{d.code} — {d.name}</span>
+                        {d.nba ? (
+                          <span className="rounded-full bg-[var(--crr-success-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crr-success)]">NBA</span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs text-[var(--crr-text-muted)]">{d.coursesCount} Courses · {d.studentsCount} Students</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingDept) {
+                            setEditingDeptCode(null);
+                          } else {
+                            setEditingDeptCode(d.code);
+                            setEditDeptCode(d.code);
+                            setEditDeptName(d.name);
+                            setEditDeptNba(d.nba);
+                          }
+                        }}
+                        className="rounded-lg border border-[var(--crr-primary)] px-2.5 py-1 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]"
+                      >
+                        {isEditingDept ? "Close" : "Edit"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteDepartment(d.code)}
+                        aria-label={`Delete ${d.code}`}
+                        className="rounded-lg border border-[var(--crr-error)] px-2 py-1 font-semibold text-[var(--crr-error)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {isEditingDept ? (
+                    <div className="grid gap-2 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3 text-xs sm:grid-cols-4">
+                      <input
+                        value={editDeptCode}
+                        onChange={(e) => setEditDeptCode(e.target.value)}
+                        className="rounded border border-[var(--crr-border)] bg-white px-2 py-1.5 uppercase"
+                      />
+                      <input
+                        value={editDeptName}
+                        onChange={(e) => setEditDeptName(e.target.value)}
+                        className="rounded border border-[var(--crr-border)] bg-white px-2 py-1.5 sm:col-span-2"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex items-center gap-1">
+                          <input
+                            type="checkbox"
+                            checked={editDeptNba}
+                            onChange={(e) => setEditDeptNba(e.target.checked)}
+                          />
+                          NBA
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => void saveDepartmentEdit(d.code)}
+                          className="rounded bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
                   ) : null}
                 </div>
-                <p className="mt-1 text-xs text-[var(--crr-text-muted)]">{d.coursesCount} Courses · {d.studentsCount} Students</p>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
-            <p className="text-sm font-bold">Institutional Course Categories</p>
+            <p className="text-sm font-bold">Institutional Course Categories — CRUD</p>
             <div className="flex flex-wrap gap-2">
               <input value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="e.g., Campus Placement Prep" className="flex-1 rounded-lg border border-[var(--crr-border)] px-3 py-2" />
               <button type="button" onClick={() => void createCategory()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white">
                 + Add Category
               </button>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="space-y-2">
               {categories.map((cat) => (
-                <span key={cat.id} className="rounded-full border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-3 py-1 font-semibold">
-                  {cat.name}
-                </span>
+                <div key={cat.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-3 py-2">
+                  {editingCatId === cat.id ? (
+                    <div className="flex flex-1 items-center gap-2">
+                      <input
+                        value={editCatName}
+                        onChange={(e) => setEditCatName(e.target.value)}
+                        className="flex-1 rounded border border-[var(--crr-border)] bg-white px-2.5 py-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void saveCategoryEdit(cat.id)}
+                        className="rounded bg-[var(--crr-primary)] px-3 py-1 font-semibold text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCatId(null)}
+                        className="rounded border border-[var(--crr-border)] bg-white px-2.5 py-1 font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-semibold">{cat.name}</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCatId(cat.id);
+                            setEditCatName(cat.name);
+                          }}
+                          className="font-semibold text-[var(--crr-primary)] hover:underline"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteCategory(cat.id)}
+                          className="font-semibold text-[var(--crr-error)] hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
               ))}
             </div>
           </div>
@@ -1367,7 +1707,76 @@ export default function AdminConsolePage() {
 
       {activeNav === "catalog" ? (
         <div className="space-y-4">
-          <h1 className="text-xl font-bold">Institution Course Catalog &amp; Cohort Enrollment</h1>
+          <h1 className="text-xl font-bold">Institution Course Catalog — Full CRUD &amp; Cohort Enrollment</h1>
+
+          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs space-y-3">
+            <p className="flex items-center gap-1.5 text-sm font-bold">
+              <Plus className="h-4 w-4 text-[var(--crr-primary)]" /> Create New Course
+            </p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <input
+                value={newCourseCode}
+                onChange={(e) => setNewCourseCode(e.target.value)}
+                placeholder="Course Code (e.g. CS309)"
+                className="rounded-lg border border-[var(--crr-border)] p-2 uppercase"
+              />
+              <input
+                value={newCourseTitle}
+                onChange={(e) => setNewCourseTitle(e.target.value)}
+                placeholder="Course Title"
+                className="rounded-lg border border-[var(--crr-border)] p-2 sm:col-span-2"
+              />
+              <select
+                value={newCourseDept}
+                onChange={(e) => setNewCourseDept(e.target.value)}
+                className="rounded-lg border border-[var(--crr-border)] p-2"
+              >
+                {departments.map((d) => (
+                  <option key={d.code} value={d.code}>{d.code}</option>
+                ))}
+              </select>
+              <input
+                value={newCourseSem}
+                onChange={(e) => setNewCourseSem(e.target.value)}
+                placeholder="Semester (e.g. Sem V)"
+                className="rounded-lg border border-[var(--crr-border)] p-2"
+              />
+              <select
+                value={newCourseLevel}
+                onChange={(e) => setNewCourseLevel(e.target.value as typeof newCourseLevel)}
+                className="rounded-lg border border-[var(--crr-border)] p-2"
+              >
+                <option value="Beginner">Beginner</option>
+                <option value="Intermediate">Intermediate</option>
+                <option value="Advanced">Advanced</option>
+              </select>
+              <textarea
+                value={newCourseDesc}
+                onChange={(e) => setNewCourseDesc(e.target.value)}
+                placeholder="Course description (minimum 20 characters)..."
+                rows={2}
+                className="rounded-lg border border-[var(--crr-border)] p-2 sm:col-span-3"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={newCoursePublish}
+                  onChange={(e) => setNewCoursePublish(e.target.checked)}
+                />
+                Publish immediately to catalog
+              </label>
+              <button
+                type="button"
+                onClick={() => void createAdminCourse()}
+                className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white"
+              >
+                + Create Course
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
             <span className="font-bold">Mandatory Cohort Enroll:</span>
             <select value={cohortDept} onChange={(e) => setCohortDept(e.target.value)} className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
@@ -1390,38 +1799,135 @@ export default function AdminConsolePage() {
               + Enroll Cohort
             </button>
           </div>
-          {courses.map((c) => (
-            <div key={c.id} className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 sm:flex-row sm:items-center">
-              <div>
-                <p className="text-sm font-bold">{c.code}: {c.title} ({c.departmentCode})</p>
-                <p className="text-xs text-[var(--crr-text-muted)]">{c.instructorName} · {c.enrolledCount} Enrolled</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="rounded-full bg-[var(--crr-bg-canvas)] px-3 py-1 font-semibold">{c.status}</span>
-                {c.status === "PUBLISHED" ? (
-                  <>
-                    <button type="button" onClick={() => void updateCourseLifecycle(c.id, "DRAFT")} className="rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold">
-                      Unpublish
+          {courses.map((c) => {
+            const isEditingCourse = editingCourseId === c.id;
+            return (
+              <div key={c.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div>
+                    <p className="text-sm font-bold">{c.code}: {c.title} ({c.departmentCode})</p>
+                    <p className="text-xs text-[var(--crr-text-muted)]">{c.instructorName} · {c.semester} · {c.level} · {c.enrolledCount} Enrolled</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full bg-[var(--crr-bg-canvas)] px-3 py-1 font-semibold">{c.status}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isEditingCourse) {
+                          setEditingCourseId(null);
+                        } else {
+                          setEditingCourseId(c.id);
+                          setEditCourseTitle(c.title);
+                          setEditCourseDept(c.departmentCode);
+                          setEditCourseSem(c.semester);
+                          setEditCourseLevel(c.level);
+                          setEditCourseDesc(c.description);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-primary)] px-2.5 py-1.5 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]"
+                    >
+                      <Pencil className="h-3 w-3" /> {isEditingCourse ? "Close" : "Edit"}
                     </button>
-                    <button type="button" onClick={() => void updateCourseLifecycle(c.id, "ARCHIVED")} className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-3 py-1.5 font-semibold text-[var(--crr-error)]">
-                      <Archive className="h-3 w-3" /> Archive
-                    </button>
-                  </>
-                ) : c.status === "ARCHIVED" || c.status === "DRAFT" ? (
-                  <button type="button" onClick={() => void updateCourseLifecycle(c.id, "PUBLISHED")} className="rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white">
-                    Restore / Publish
-                  </button>
+                    {c.status === "PUBLISHED" ? (
+                      <>
+                        <button type="button" onClick={() => void updateCourseLifecycle(c.id, "DRAFT")} className="rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold">
+                          Unpublish
+                        </button>
+                        <button type="button" onClick={() => void updateCourseLifecycle(c.id, "ARCHIVED")} className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold text-[var(--crr-text-secondary)]">
+                          <Archive className="h-3 w-3" /> Archive
+                        </button>
+                      </>
+                    ) : c.status === "ARCHIVED" || c.status === "DRAFT" ? (
+                      <button type="button" onClick={() => void updateCourseLifecycle(c.id, "PUBLISHED")} className="rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white">
+                        Restore / Publish
+                      </button>
+                    ) : null}
+                    {confirmDeleteCourseId === c.id ? (
+                      <button
+                        type="button"
+                        onClick={() => void deleteAdminCourse(c.id)}
+                        className="rounded-lg bg-[var(--crr-error)] px-3 py-1.5 font-semibold text-white"
+                      >
+                        Confirm Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCourseId(c.id)}
+                        aria-label={`Delete course ${c.code}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {isEditingCourse ? (
+                  <div className="grid gap-2 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3 text-xs sm:grid-cols-4">
+                    <input
+                      value={editCourseTitle}
+                      onChange={(e) => setEditCourseTitle(e.target.value)}
+                      placeholder="Course Title"
+                      className="rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5 sm:col-span-2"
+                    />
+                    <select
+                      value={editCourseDept}
+                      onChange={(e) => setEditCourseDept(e.target.value)}
+                      className="rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                    >
+                      {departments.map((d) => (
+                        <option key={d.code} value={d.code}>{d.code}</option>
+                      ))}
+                    </select>
+                    <input
+                      value={editCourseSem}
+                      onChange={(e) => setEditCourseSem(e.target.value)}
+                      placeholder="Semester"
+                      className="rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                    />
+                    <select
+                      value={editCourseLevel}
+                      onChange={(e) => setEditCourseLevel(e.target.value as typeof editCourseLevel)}
+                      className="rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                    >
+                      <option value="Beginner">Beginner</option>
+                      <option value="Intermediate">Intermediate</option>
+                      <option value="Advanced">Advanced</option>
+                    </select>
+                    <textarea
+                      value={editCourseDesc}
+                      onChange={(e) => setEditCourseDesc(e.target.value)}
+                      rows={2}
+                      className="rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5 sm:col-span-3"
+                    />
+                    <div className="flex justify-end gap-2 sm:col-span-4">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCourseId(null)}
+                        className="rounded border border-[var(--crr-border)] bg-white px-3 py-1.5 font-semibold"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void saveCourseEdit(c.id)}
+                        className="rounded bg-[var(--crr-primary)] px-4 py-1.5 font-semibold text-white"
+                      >
+                        Save Course
+                      </button>
+                    </div>
+                  </div>
                 ) : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
 
       {activeNav === "reports" ? (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-xl font-bold">Department Reports &amp; Certificate Registry</h1>
+            <h1 className="text-xl font-bold">Department Reports &amp; Analytics</h1>
             <a href="/api/v1/reports?format=csv" className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
               <Download className="h-3.5 w-3.5" /> Export CSV Report
             </a>
@@ -1441,38 +1947,6 @@ export default function AdminConsolePage() {
                 <p className="mt-2 text-[var(--crr-text-muted)]">
                   <strong>{r.publishedCourses}</strong> Published Course(s) · <strong>{r.totalEnrollments}</strong> Total Enrollments
                 </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
-            <p className="flex items-center gap-1.5 text-sm font-bold">
-              <Award className="h-4 w-4 text-[var(--crr-primary)]" /> Institutional Certificate Registry &amp; Revocation
-            </p>
-            {certificates.map((cert) => (
-              <div key={cert.verificationCode} className="flex flex-col justify-between gap-2 rounded-lg border border-[var(--crr-border)] p-3 sm:flex-row sm:items-center">
-                <div>
-                  <p className="font-bold">{cert.verificationCode} · {cert.courseCode}</p>
-                  <p className="text-[var(--crr-text-muted)]">{cert.studentName} ({cert.rollNo}) · Issued {cert.issuedAt}</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className={`rounded-full px-2.5 py-0.5 font-semibold ${cert.status === "VALID" ? "bg-[var(--crr-success-bg)] text-[var(--crr-success)]" : "bg-[var(--crr-warning-bg)] text-[var(--crr-error)]"}`}>
-                    {cert.status}
-                  </span>
-                  {cert.status === "VALID" ? (
-                    <>
-                      <input
-                        value={revokeReasons[cert.verificationCode] ?? ""}
-                        onChange={(e) => setRevokeReasons((prev) => ({ ...prev, [cert.verificationCode]: e.target.value }))}
-                        placeholder="Revocation reason"
-                        className="rounded border border-[var(--crr-border)] px-2 py-1"
-                      />
-                      <button type="button" onClick={() => void revokeCertificate(cert.verificationCode)} className="rounded bg-[var(--crr-error)] px-3 py-1 font-semibold text-white">
-                        Revoke
-                      </button>
-                    </>
-                  ) : null}
-                </div>
               </div>
             ))}
           </div>
@@ -1546,14 +2020,6 @@ export default function AdminConsolePage() {
                 className="w-full rounded-lg border border-[var(--crr-border)] p-2"
               />
             </div>
-          </div>
-          <div>
-            <label className="mb-1 block font-semibold">Certificate Signatory</label>
-            <input
-              value={settings.certificateSignatory}
-              onChange={(e) => setSettings((prev) => ({ ...prev, certificateSignatory: e.target.value }))}
-              className="w-full rounded-lg border border-[var(--crr-border)] p-2"
-            />
           </div>
           <p className="text-[var(--crr-text-muted)]">
             <strong>Excluded Modules:</strong> Attendance &amp; Timetable remain disabled per LMS product boundary.
