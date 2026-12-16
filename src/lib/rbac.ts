@@ -9,6 +9,8 @@ export interface ActorContext {
   userId: string;
   email: string;
   fullName: string;
+  rollOrEmpId?: string;
+  classSection?: string;
   departmentCode: string;
   roles: Role[];
   assignedCourseIds: string[];

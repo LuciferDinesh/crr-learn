@@ -6,6 +6,7 @@ import { canEditCourse, canViewCourseContent } from "@/lib/rbac";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 const postThreadSchema = z.object({
   title: z.string().trim().min(3).max(160),
@@ -59,6 +60,7 @@ export async function GET(
     });
   }
 
+  await ensureFallbackStateLoaded();
   const items = lmsStore.discussions.filter((d) => d.courseId === courseId);
   return NextResponse.json({ items });
 }
@@ -117,6 +119,7 @@ export async function POST(
     );
   }
 
+  await ensureFallbackStateLoaded(true);
   const thread = {
     id: `disc_${crypto.randomBytes(4).toString("hex")}`,
     courseId,
@@ -127,6 +130,7 @@ export async function POST(
     createdAt: "Just now",
   };
   lmsStore.discussions.unshift(thread);
+  await saveFallbackState();
   return NextResponse.json({ thread }, { status: 201 });
 }
 
@@ -179,6 +183,7 @@ export async function PATCH(
     });
   }
 
+  await ensureFallbackStateLoaded(true);
   const thread = lmsStore.discussions.find(
     (d) => d.id === parsed.data.threadId && d.courseId === courseId,
   );
@@ -187,5 +192,6 @@ export async function PATCH(
   }
 
   thread.reply = `${actor.fullName}: ${parsed.data.reply}`;
+  await saveFallbackState();
   return NextResponse.json({ thread });
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerActor } from "@/lib/auth";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 export async function GET() {
   const actor = await getServerActor();
@@ -29,6 +30,7 @@ export async function GET() {
     });
   }
 
+  await ensureFallbackStateLoaded();
   const items = lmsStore.notifications.filter((n) => n.userId === actor.userId);
   return NextResponse.json({
     items,
@@ -72,12 +74,14 @@ export async function PATCH(req: Request) {
     });
   }
 
+  await ensureFallbackStateLoaded(true);
   for (const n of lmsStore.notifications) {
     if (n.userId !== actor.userId) continue;
     if (!body.notificationId || n.id === body.notificationId) {
       n.read = true;
     }
   }
+  await saveFallbackState();
 
   const items = lmsStore.notifications.filter((n) => n.userId === actor.userId);
   return NextResponse.json({

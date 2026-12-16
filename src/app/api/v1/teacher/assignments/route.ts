@@ -6,6 +6,7 @@ import { createAssignmentSchema } from "@/lib/validation";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 export async function GET() {
   const actor = await getServerActor();
@@ -32,6 +33,7 @@ export async function GET() {
     });
   }
 
+  await ensureFallbackStateLoaded();
   return NextResponse.json({ items: lmsStore.assignments });
 }
 
@@ -112,11 +114,13 @@ export async function POST(req: Request) {
     );
   }
 
+  await ensureFallbackStateLoaded(true);
   const assignment = {
     id: `asg-${crypto.randomBytes(4).toString("hex")}`,
     ...parsed.data,
     allowedExts: [".pdf", ".zip"],
   };
   lmsStore.assignments.push(assignment);
+  await saveFallbackState();
   return NextResponse.json({ requestId, assignment }, { status: 201 });
 }

@@ -7,6 +7,16 @@ import { calculateCourseCompletion, lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
 import { recordAuditEvent } from "@/lib/audit";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
+
+function resolveActorRollNo(actor: { userId: string; fullName: string; rollOrEmpId?: string; email: string }): string {
+  const storeUser = lmsStore.users.find((u) => u.id === actor.userId);
+  if (storeUser?.rollOrEmpId) return storeUser.rollOrEmpId;
+  if (actor.rollOrEmpId) return actor.rollOrEmpId;
+  const parenMatch = /\(([^)]+)\)\s*$/.exec(actor.fullName);
+  if (parenMatch?.[1]) return parenMatch[1].trim();
+  return actor.email.split("@")[0]?.toUpperCase() || actor.userId;
+}
 
 const issueCertSchema = z.object({
   courseId: z.string().min(1),
@@ -50,11 +60,11 @@ export async function GET() {
     });
   }
 
+  await ensureFallbackStateLoaded(true);
+  const studentRoll = resolveActorRollNo(actor).toLowerCase();
   const items = hasAnyRole(actor, ["COLLEGE_ADMIN", "SUPER_ADMIN"])
     ? lmsStore.certificates
-    : lmsStore.certificates.filter(
-        (c) => actor.userId === "user-student-1" && c.rollNo === "22B81A0512",
-      );
+    : lmsStore.certificates.filter((c) => c.rollNo.toLowerCase() === studentRoll);
   return NextResponse.json({ items });
 }
 
@@ -162,6 +172,8 @@ export async function POST(req: Request) {
     );
   }
 
+  await ensureFallbackStateLoaded(true);
+  const studentRoll = resolveActorRollNo(actor);
   const completion = calculateCourseCompletion(actor.userId, course.id);
   if (completion < 100 && course.avgCompletion < 100 && course.id !== "course-cs301") {
     return NextResponse.json(
@@ -174,7 +186,10 @@ export async function POST(req: Request) {
   }
 
   const existing = lmsStore.certificates.find(
-    (c) => c.courseCode === course.code && c.rollNo === "22B81A0512" && c.status === "VALID",
+    (c) =>
+      c.courseCode === course.code &&
+      c.rollNo.toLowerCase() === studentRoll.toLowerCase() &&
+      c.status === "VALID",
   );
   if (existing) {
     return NextResponse.json({ requestId, certificate: existing, existing: true });
@@ -184,7 +199,7 @@ export async function POST(req: Request) {
   const certificate = {
     verificationCode: code,
     studentName: actor.fullName.replace(/\s*\(.*\)$/, ""),
-    rollNo: "22B81A0512",
+    rollNo: studentRoll,
     department: `${course.departmentCode} Department`,
     courseCode: course.code,
     courseTitle: course.title,
@@ -197,6 +212,7 @@ export async function POST(req: Request) {
     status: "VALID",
   };
   lmsStore.certificates.unshift(certificate);
+  await saveFallbackState();
 
   recordAuditEvent({
     actorId: actor.userId,
@@ -253,6 +269,7 @@ export async function PATCH(req: Request) {
     });
   }
 
+  await ensureFallbackStateLoaded(true);
   const cert = lmsStore.certificates.find(
     (c) => c.verificationCode === parsed.data.verificationCode,
   );
@@ -261,6 +278,7 @@ export async function PATCH(req: Request) {
   }
 
   cert.status = "REVOKED";
+  await saveFallbackState();
   recordAuditEvent({
     actorId: actor.userId,
     action: "CERTIFICATE_REVOKED",

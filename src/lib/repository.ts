@@ -652,18 +652,35 @@ export async function cohortEnrollRecord(
   courseId: string,
   departmentCode: string,
   enrollmentType: "MANDATORY" | "SELF",
+  classSection?: string,
 ): Promise<number> {
+  const normalizedClass = classSection?.trim().toLowerCase();
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
     const students = await prisma.user.findMany({
       where: {
-        department: { code: departmentCode },
+        ...(departmentCode !== "ALL" ? { department: { code: departmentCode } } : {}),
         roles: { some: { role: "STUDENT" } },
       },
       select: { id: true },
     });
+    const fallbackClassIds = normalizedClass
+      ? new Set(
+          lmsStore.users
+            .filter(
+              (u) =>
+                u.role === "STUDENT" &&
+                (departmentCode === "ALL" || u.departmentCode === departmentCode) &&
+                u.classSection?.trim().toLowerCase() === normalizedClass,
+            )
+            .map((u) => u.id),
+        )
+      : null;
+    const filtered = fallbackClassIds
+      ? students.filter((s) => fallbackClassIds.has(s.id))
+      : students;
     let count = 0;
-    for (const s of students) {
+    for (const s of filtered) {
       const exists = await prisma.courseEnrollment.findUnique({
         where: { courseId_userId: { courseId, userId: s.id } },
       });
@@ -679,7 +696,10 @@ export async function cohortEnrollRecord(
 
   await ensureFallbackStateLoaded(true);
   const targetStudents = lmsStore.users.filter(
-    (u) => u.role === "STUDENT" && u.departmentCode === departmentCode,
+    (u) =>
+      u.role === "STUDENT" &&
+      (departmentCode === "ALL" || u.departmentCode === departmentCode) &&
+      (!normalizedClass || u.classSection?.trim().toLowerCase() === normalizedClass),
   );
   let enrolledCount = 0;
   for (const stu of targetStudents) {

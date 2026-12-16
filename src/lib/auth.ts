@@ -11,6 +11,8 @@ const UNAUTHENTICATED_ACTOR: ActorContext = {
   userId: "",
   email: "",
   fullName: "Guest",
+  rollOrEmpId: "",
+  classSection: "",
   departmentCode: "",
   roles: [],
   assignedCourseIds: [],
@@ -24,6 +26,7 @@ function mapUserToActor(
     email: string;
     fullName: string;
     rollOrEmpId: string;
+    classSection?: string;
     role: Role;
     departmentCode: string;
   },
@@ -42,6 +45,8 @@ function mapUserToActor(
       user.rollOrEmpId && activeRole === "STUDENT"
         ? `${user.fullName} (${user.rollOrEmpId})`
         : user.fullName,
+    rollOrEmpId: user.rollOrEmpId,
+    classSection: user.classSection,
     departmentCode: user.departmentCode,
     roles: [activeRole],
     assignedCourseIds: assigned,

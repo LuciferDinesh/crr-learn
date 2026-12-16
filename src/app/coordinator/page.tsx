@@ -11,6 +11,7 @@ import {
   BarChart3,
   CheckCircle2,
   Download,
+  Bell,
 } from "lucide-react";
 
 const COORD_NAV: NavItem[] = [
@@ -18,6 +19,7 @@ const COORD_NAV: NavItem[] = [
   { id: "courses", label: "Scoped Courses", icon: <BookOpen className="h-4 w-4" /> },
   { id: "approvals", label: "Dept. Moderation", icon: <CheckSquare className="h-4 w-4" /> },
   { id: "reports", label: "Dept. Analytics", icon: <BarChart3 className="h-4 w-4" /> },
+  { id: "notifications", label: "Notifications", icon: <Bell className="h-4 w-4" /> },
 ];
 
 const MOBILE_TABS: NavItem[] = [
@@ -43,12 +45,17 @@ export default function CoordinatorPortalPage() {
   const [reports, setReports] = useState<ReportRow[]>([]);
   const [coordName, setCoordName] = useState("Coordinator");
   const [coordMeta, setCoordMeta] = useState("Department Coordinator");
+  const [coordDept, setCoordDept] = useState("Department");
+  const [notifications, setNotifications] = useState<
+    Array<{ id: string; tag: string; message: string; timeLabel: string; read: boolean }>
+  >([]);
   const [notice, setNotice] = useState<string | null>(null);
 
   const refreshData = useCallback(async () => {
-    const [cRes, rRes] = await Promise.all([
+    const [cRes, rRes, nRes] = await Promise.all([
       fetch("/api/v1/teacher/courses"),
       fetch("/api/v1/reports"),
+      fetch("/api/v1/notifications"),
     ]);
     if (cRes.ok) {
       const c = (await cRes.json()) as { items: CRRCourse[] };
@@ -57,6 +64,12 @@ export default function CoordinatorPortalPage() {
     if (rRes.ok) {
       const r = (await rRes.json()) as { items: ReportRow[] };
       setReports(r.items);
+    }
+    if (nRes.ok) {
+      const n = (await nRes.json()) as {
+        items: Array<{ id: string; tag: string; message: string; timeLabel: string; read: boolean }>;
+      };
+      setNotifications(n.items);
     }
   }, []);
 
@@ -68,7 +81,10 @@ export default function CoordinatorPortalPage() {
           actor?: { fullName?: string; departmentCode?: string };
         };
         if (m.actor?.fullName) setCoordName(m.actor.fullName);
-        if (m.actor?.departmentCode) setCoordMeta(`Coordinator · Dept. of ${m.actor.departmentCode}`);
+        if (m.actor?.departmentCode) {
+          setCoordDept(m.actor.departmentCode);
+          setCoordMeta(`Coordinator · Dept. of ${m.actor.departmentCode}`);
+        }
       }
       await refreshData();
     }
@@ -82,7 +98,7 @@ export default function CoordinatorPortalPage() {
       body: JSON.stringify({
         courseId,
         decision,
-        reason: "Reviewed by CSM Department Coordinator against JNTUK R23 syllabus.",
+        reason: `Reviewed by ${coordDept} Department Coordinator against JNTUK R23 syllabus.`,
       }),
     });
     const data = (await res.json()) as { status?: string; error?: string };
@@ -118,11 +134,11 @@ export default function CoordinatorPortalPage() {
       {activeNav === "overview" ? (
         <div className="space-y-6">
           <h1 className="text-xl font-bold sm:text-2xl">
-            Department Coordinator Portal · CSM (AI &amp; ML)
+            Department Coordinator Portal · {coordDept}
           </h1>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
             {[
-              ["SCOPED COURSES", `${courses.length}`, "CSM Department"],
+              ["SCOPED COURSES", `${courses.length}`, `${coordDept} Department`],
               ["PUBLISHED", `${courses.filter((c) => c.status === "PUBLISHED").length}`, "Active Subjects"],
               ["IN REVIEW", `${pendingCourses.length}`, "Awaiting HOD Sign-off"],
               ["LEARNERS", `${courses.reduce((s, c) => s + c.enrolledCount, 0)}`, "Dept. Enrollments"],
@@ -139,7 +155,7 @@ export default function CoordinatorPortalPage() {
 
       {activeNav === "courses" ? (
         <div className="space-y-4">
-          <h1 className="text-xl font-bold">CSM Department Course Portfolio</h1>
+          <h1 className="text-xl font-bold">{coordDept} Department Course Portfolio</h1>
           {courses.map((c) => (
             <div key={c.id} className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-4 sm:flex-row sm:items-center">
               <div>
@@ -161,7 +177,7 @@ export default function CoordinatorPortalPage() {
           <h1 className="text-xl font-bold">Department Course Moderation Queue</h1>
           {pendingCourses.length === 0 ? (
             <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs text-[var(--crr-text-muted)]">
-              No CSM courses pending coordinator review.
+              No {coordDept} courses pending coordinator review.
             </div>
           ) : (
             pendingCourses.map((c) => (
@@ -203,6 +219,27 @@ export default function CoordinatorPortalPage() {
               </div>
             ))}
           </div>
+        </div>
+      ) : null}
+
+      {activeNav === "notifications" ? (
+        <div className="space-y-3">
+          <h1 className="text-xl font-bold">Coordinator Notifications</h1>
+          {notifications.length === 0 ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs text-[var(--crr-text-muted)]">
+              No pending coordinator notifications.
+            </div>
+          ) : (
+            notifications.map((n) => (
+              <div key={n.id} className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+                <div className="flex justify-between">
+                  <span className="font-semibold text-[var(--crr-primary)]">{n.tag}</span>
+                  <span className="text-[var(--crr-text-muted)]">{n.timeLabel}</span>
+                </div>
+                <p className="mt-1 font-medium">{n.message}</p>
+              </div>
+            ))
+          )}
         </div>
       ) : null}
     </AppShell>

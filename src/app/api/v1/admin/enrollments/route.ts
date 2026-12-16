@@ -9,7 +9,8 @@ import { recordAuditEvent } from "@/lib/audit";
 
 const cohortEnrollSchema = z.object({
   courseId: z.string().min(1),
-  departmentCode: deptCodeEnum,
+  departmentCode: z.union([deptCodeEnum, z.literal("ALL")]).default("ALL"),
+  classSection: z.string().trim().min(1).max(60).optional(),
   enrollmentType: z.enum(["MANDATORY", "SELF"]).default("MANDATORY"),
 });
 
@@ -41,6 +42,7 @@ export async function POST(req: Request) {
     course.id,
     parsed.data.departmentCode,
     parsed.data.enrollmentType,
+    parsed.data.classSection,
   );
 
   recordAuditEvent({
@@ -52,6 +54,7 @@ export async function POST(req: Request) {
     requestId,
     safeMeta: {
       departmentCode: parsed.data.departmentCode,
+      ...(parsed.data.classSection ? { classSection: parsed.data.classSection } : {}),
       enrollmentType: parsed.data.enrollmentType,
       affectedStudents: enrolledCount,
     },
@@ -61,6 +64,7 @@ export async function POST(req: Request) {
     requestId,
     courseId: course.id,
     departmentCode: parsed.data.departmentCode,
+    classSection: parsed.data.classSection,
     enrolledStudents: enrolledCount,
   });
 }

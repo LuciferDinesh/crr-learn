@@ -6,6 +6,7 @@ import { quizSubmitSchema } from "@/lib/validation";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 export async function POST(
   req: Request,
@@ -194,6 +195,7 @@ export async function POST(
     });
   }
 
+  await ensureFallbackStateLoaded(true);
   const quiz = lmsStore.quizzes.find((q) => q.id === quizId);
   if (!quiz) {
     return NextResponse.json({ error: "Quiz not found", requestId }, { status: 404 });
@@ -234,6 +236,7 @@ export async function POST(
       maxScore,
     };
     lmsStore.quizAttempts.push(attempt);
+    await saveFallbackState();
     return NextResponse.json({ requestId, attempt });
   }
 
@@ -287,6 +290,7 @@ export async function POST(
   attempt.score = totalScore;
   attempt.passed = percent >= quiz.passPercent;
   attempt.answers = gradedAnswers;
+  await saveFallbackState();
 
   recordAuditEvent({
     actorId: actor.userId,

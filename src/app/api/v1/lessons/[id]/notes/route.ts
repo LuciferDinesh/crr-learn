@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getServerActor } from "@/lib/auth";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 const createNoteSchema = z.object({
   timestampLabel: z.string().trim().min(1).max(20).default("00:00"),
@@ -41,6 +42,7 @@ export async function GET(
     });
   }
 
+  await ensureFallbackStateLoaded();
   const items = lmsStore.notes.filter(
     (n) => n.userId === actor.userId && n.lessonId === lessonId,
   );
@@ -94,6 +96,7 @@ export async function POST(
     );
   }
 
+  await ensureFallbackStateLoaded(true);
   const note = {
     id: `note_${crypto.randomBytes(4).toString("hex")}`,
     userId: actor.userId,
@@ -107,5 +110,6 @@ export async function POST(
     }),
   };
   lmsStore.notes.unshift(note);
+  await saveFallbackState();
   return NextResponse.json({ note }, { status: 201 });
 }

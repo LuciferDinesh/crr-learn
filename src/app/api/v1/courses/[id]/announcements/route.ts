@@ -6,6 +6,7 @@ import { canEditCourse, canViewCourseContent } from "@/lib/rbac";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 const createAnnouncementSchema = z.object({
   title: z.string().trim().min(3).max(160),
@@ -52,6 +53,7 @@ export async function GET(
     });
   }
 
+  await ensureFallbackStateLoaded();
   const items = lmsStore.announcements.filter((a) => a.courseId === courseId);
   return NextResponse.json({ items });
 }
@@ -114,6 +116,7 @@ export async function POST(
     );
   }
 
+  await ensureFallbackStateLoaded(true);
   const announcement = {
     id: `ann_${crypto.randomBytes(4).toString("hex")}`,
     courseId,
@@ -136,6 +139,7 @@ export async function POST(
       });
     }
   }
+  await saveFallbackState();
 
   return NextResponse.json({ announcement }, { status: 201 });
 }

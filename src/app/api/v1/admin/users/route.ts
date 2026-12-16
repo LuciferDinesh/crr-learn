@@ -16,6 +16,7 @@ const createUserSchema = z.object({
   rollOrEmpId: z.string().trim().min(2).max(30),
   role: z.enum(["STUDENT", "TEACHER", "COORDINATOR", "COLLEGE_ADMIN"]),
   departmentCode: deptCodeEnum,
+  classSection: z.string().trim().max(60).optional(),
   password: z
     .string()
     .transform((v) => v.trim())
@@ -64,10 +65,12 @@ export async function GET() {
     rollOrEmpId: u.rollOrEmpId,
     role: u.role,
     departmentCode: u.departmentCode,
+    classSection: u.classSection ?? "",
     mfaEnabled: u.mfaEnabled,
     activeSessionCount: u.activeSessionIds.length,
   }));
-  return NextResponse.json({ items: safeUsers });
+  const classes = [...new Set(safeUsers.map((u) => u.classSection).filter(Boolean))];
+  return NextResponse.json({ items: safeUsers, classes });
 }
 
 export async function POST(req: Request) {
@@ -151,6 +154,7 @@ export async function POST(req: Request) {
     rollOrEmpId: parsed.data.rollOrEmpId,
     role: parsed.data.role,
     departmentCode: parsed.data.departmentCode,
+    classSection: parsed.data.classSection || undefined,
     mfaEnabled: false,
     passwordHash: tempHash,
     activeSessionIds: [],
@@ -172,15 +176,16 @@ export async function POST(req: Request) {
   return NextResponse.json(
     {
       requestId,
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        rollOrEmpId: user.rollOrEmpId,
-        role: user.role,
-        departmentCode: user.departmentCode,
-        mfaEnabled: user.mfaEnabled,
-      },
+        user: {
+          id: user.id,
+          fullName: user.fullName,
+          email: user.email,
+          rollOrEmpId: user.rollOrEmpId,
+          role: user.role,
+          departmentCode: user.departmentCode,
+          classSection: user.classSection ?? "",
+          mfaEnabled: user.mfaEnabled,
+        },
     },
     { status: 201 },
   );
@@ -202,7 +207,16 @@ export async function PATCH(req: Request) {
     );
   }
 
-  const { userId, fullName, email, rollOrEmpId, role, departmentCode, newPassword } = parsed.data;
+  const {
+    userId,
+    fullName,
+    email,
+    rollOrEmpId,
+    role,
+    departmentCode,
+    classSection,
+    newPassword,
+  } = parsed.data;
   const normalizedEmail = email?.toLowerCase();
   const nextPasswordHash = newPassword ? hashPassword(newPassword) : undefined;
 
@@ -317,6 +331,7 @@ export async function PATCH(req: Request) {
   if (rollOrEmpId !== undefined) target.rollOrEmpId = rollOrEmpId;
   if (role !== undefined) target.role = role;
   if (departmentCode !== undefined) target.departmentCode = departmentCode;
+  if (classSection !== undefined) target.classSection = classSection || undefined;
   if (nextPasswordHash !== undefined) target.passwordHash = nextPasswordHash;
   await saveFallbackState();
 
@@ -346,6 +361,7 @@ export async function PATCH(req: Request) {
       rollOrEmpId: target.rollOrEmpId,
       role: target.role,
       departmentCode: target.departmentCode,
+      classSection: target.classSection ?? "",
       mfaEnabled: target.mfaEnabled,
     },
   });

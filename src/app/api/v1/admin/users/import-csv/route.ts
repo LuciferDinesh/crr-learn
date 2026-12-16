@@ -13,7 +13,9 @@ import { recordAuditEvent } from "@/lib/audit";
 const importCsvSchema = z.object({
   csvText: z.string().trim().min(3).max(500_000),
   defaultDepartmentCode: deptCodeEnum.default("CSE"),
+  defaultClassSection: z.string().trim().max(60).optional(),
   autoEnrollDeptCourses: z.boolean().default(true),
+  enrollCourseIds: z.array(z.string().min(1)).max(25).optional(),
 });
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -49,6 +51,7 @@ export async function POST(req: Request) {
     name: string;
     email: string;
     departmentCode: string;
+    classSection: string;
   }> = [];
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -57,8 +60,9 @@ export async function POST(req: Request) {
     const regdNumber = parts[0] ?? "";
     const name = parts[1] ?? "";
     const email = (parts[2] ?? "").toLowerCase();
+    const rowClass = (parts[3] ?? "").trim();
 
-    // Skip optional header row (`regd number,name,mail id`)
+    // Skip optional header row (`regd number,name,mail id[,class]`)
     if (
       i === 0 &&
       (/regd|roll/i.test(regdNumber) || /mail/i.test(email))
@@ -70,7 +74,7 @@ export async function POST(req: Request) {
       errors.push({
         line: i + 1,
         raw,
-        reason: "Expected format: regd number,name,mail id (valid email required)",
+        reason: "Expected format: regd number,name,mail id[,class] (valid email required)",
       });
       continue;
     }
@@ -79,6 +83,7 @@ export async function POST(req: Request) {
       regdNumber,
       parsed.data.defaultDepartmentCode,
     );
+    const classSection = rowClass || parsed.data.defaultClassSection?.trim() || `${departmentCode} Cohort`;
     // Initial password is the student's registration number
     const passwordHash = hashPassword(regdNumber);
 
@@ -94,6 +99,7 @@ export async function POST(req: Request) {
       existing.email = email;
       existing.rollOrEmpId = regdNumber.toUpperCase();
       existing.departmentCode = departmentCode;
+      existing.classSection = classSection;
       existing.passwordHash = passwordHash;
       userId = existing.id;
       updatedCount += 1;
@@ -106,6 +112,7 @@ export async function POST(req: Request) {
         rollOrEmpId: regdNumber.toUpperCase(),
         role: "STUDENT",
         departmentCode,
+        classSection,
         mfaEnabled: false,
         passwordHash,
         activeSessionIds: [],
@@ -114,12 +121,16 @@ export async function POST(req: Request) {
       createdCount += 1;
     }
 
+    const courseIdsToEnroll = new Set<string>(parsed.data.enrollCourseIds ?? []);
     if (parsed.data.autoEnrollDeptCourses) {
       for (const c of lmsStore.courses) {
         if (c.status === "PUBLISHED" && c.departmentCode === departmentCode) {
-          enrollUserInCourse(userId, c.id);
+          courseIdsToEnroll.add(c.id);
         }
       }
+    }
+    for (const cid of courseIdsToEnroll) {
+      enrollUserInCourse(userId, cid);
     }
 
     if (isDatabaseConfigured()) {
@@ -155,6 +166,15 @@ export async function POST(req: Request) {
           }
           memUser.id = savedDb.id;
         }
+        for (const cid of courseIdsToEnroll) {
+          await prisma.courseEnrollment
+            .upsert({
+              where: { courseId_userId: { courseId: cid, userId: savedDb.id } },
+              update: { revokedAt: null },
+              create: { courseId: cid, userId: savedDb.id, type: "MANDATORY" },
+            })
+            .catch(() => null);
+        }
       } catch {
         // Non-blocking fallback when Postgres tables are not yet migrated
       }
@@ -165,6 +185,7 @@ export async function POST(req: Request) {
       name,
       email,
       departmentCode,
+      classSection,
     });
   }
 
@@ -178,7 +199,12 @@ export async function POST(req: Request) {
     resource: "User",
     outcome: "SUCCESS",
     requestId,
-    safeMeta: { createdCount, updatedCount, errorCount: errors.length },
+    safeMeta: {
+      createdCount,
+      updatedCount,
+      errorCount: errors.length,
+      classSection: parsed.data.defaultClassSection ?? "mixed",
+    },
   });
 
   return NextResponse.json(

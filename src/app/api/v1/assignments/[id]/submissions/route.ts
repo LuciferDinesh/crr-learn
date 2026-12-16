@@ -7,6 +7,7 @@ import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
 import { recordAuditEvent } from "@/lib/audit";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 export async function POST(
   req: Request,
@@ -91,26 +92,31 @@ export async function POST(
     );
   }
 
+  await ensureFallbackStateLoaded(true);
   const existingVersions = lmsStore.submissions.filter(
     (s) => s.assignmentId === assignmentId && s.userId === actor.userId,
   );
   const nextVersion = existingVersions.length + 1;
+  const studentUser = lmsStore.users.find((u) => u.id === actor.userId);
+  const assignmentMeta = lmsStore.assignments.find((a) => a.id === assignmentId);
+  const rollFromName = /\(([^)]+)\)\s*$/.exec(actor.fullName)?.[1]?.trim();
   const submission = {
     id: `sub_${crypto.randomBytes(4).toString("hex")}`,
     assignmentId,
     courseId: course.id,
     userId: actor.userId,
     studentName: actor.fullName,
-    rollNo: "22B81A0512",
+    rollNo: studentUser?.rollOrEmpId ?? actor.rollOrEmpId ?? rollFromName ?? "CRRE",
     fileName: parsed.data.fileName,
     receiptCode: `ASG-2026-${crypto.randomInt(1000, 9999)}`,
     version: nextVersion,
     status: "SUBMITTED" as const,
-    maxMarks: 25,
+    maxMarks: assignmentMeta?.maxMarks ?? 25,
     submittedAt: new Date().toISOString(),
   };
 
   lmsStore.submissions.unshift(submission);
+  await saveFallbackState();
   recordAuditEvent({
     actorId: actor.userId,
     action: "ASSIGNMENT_SUBMITTED",
@@ -195,6 +201,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ requestId, submission: updated });
   }
 
+  await ensureFallbackStateLoaded(true);
   const submission = lmsStore.submissions.find((s) => s.id === parsed.data.submissionId);
   if (!submission) {
     return NextResponse.json({ error: "Submission not found", requestId }, { status: 404 });
@@ -223,6 +230,7 @@ export async function PATCH(req: Request) {
   submission.score = parsed.data.score;
   submission.feedback = parsed.data.feedback;
   submission.status = "GRADED";
+  await saveFallbackState();
 
   recordAuditEvent({
     actorId: actor.userId,

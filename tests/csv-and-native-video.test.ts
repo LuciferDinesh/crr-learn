@@ -19,6 +19,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { POST as importCsvPost } from "@/app/api/v1/admin/users/import-csv/route";
+import { POST as cohortEnrollPost } from "@/app/api/v1/admin/enrollments/route";
 import { POST as loginPost } from "@/app/api/v1/auth/login/route";
 import { POST as uploadAuthPost } from "@/app/api/v1/video/upload-authorizations/route";
 import { POST as playbackAuthPost } from "@/app/api/v1/video/playback-authorizations/route";
@@ -189,5 +190,55 @@ describe("Open-Email CSV Student Provisioning & CRR Native Video Engine", () => 
     // Restore course-cs401 status & reset l-602 back to seeded state for other tests
     cs401.status = prevStatus;
     if (lesson) lesson.videoStatus = "PROCESSING";
+  });
+
+  it("imports students with class/section metadata and supports class-wise cohort enrollment", async () => {
+    const csvText = [
+      "regd number,name,mail id,class",
+      "23B81A4691,R. Harsha Vardhan,harsha.csc@gmail.com,",
+      "23B81A4692,S. Divya,divya.csc@outlook.com,II B.Tech CSC - B",
+    ].join("\n");
+
+    const res = await importCsvPost(
+      new Request("http://localhost/api/v1/admin/users/import-csv", {
+        method: "POST",
+        body: JSON.stringify({
+          csvText,
+          defaultDepartmentCode: "CSC",
+          defaultClassSection: "II B.Tech CSC - A",
+          autoEnrollDeptCourses: false,
+          enrollCourseIds: ["course-cs301"],
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const data = (await res.json()) as {
+      createdCount: number;
+      provisioned: Array<{ regdNumber: string; classSection?: string }>;
+    };
+    expect(data.createdCount).toBe(2);
+    expect(data.provisioned[0]?.classSection).toBe("II B.Tech CSC - A");
+    expect(data.provisioned[1]?.classSection).toBe("II B.Tech CSC - B");
+
+    const harsha = lmsStore.users.find((u) => u.rollOrEmpId === "23B81A4691");
+    expect(harsha?.classSection).toBe("II B.Tech CSC - A");
+    expect(lmsStore.enrollments.get(harsha?.id ?? "")?.has("course-cs301")).toBe(true);
+
+    const enrollRes = await cohortEnrollPost(
+      new Request("http://localhost/api/v1/admin/enrollments", {
+        method: "POST",
+        body: JSON.stringify({
+          courseId: "course-cs304",
+          departmentCode: "ALL",
+          classSection: "II B.Tech CSC - A",
+        }),
+      }),
+    );
+    expect(enrollRes.status).toBe(200);
+    const enrollJson = (await enrollRes.json()) as { enrolledStudents: number };
+    expect(enrollJson.enrolledStudents).toBeGreaterThanOrEqual(1);
+    expect(lmsStore.enrollments.get(harsha?.id ?? "")?.has("course-cs304")).toBe(true);
+    const divya = lmsStore.users.find((u) => u.rollOrEmpId === "23B81A4692");
+    expect(lmsStore.enrollments.get(divya?.id ?? "")?.has("course-cs304")).toBe(false);
   });
 });

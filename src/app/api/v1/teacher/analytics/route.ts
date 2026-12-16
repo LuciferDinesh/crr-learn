@@ -4,6 +4,7 @@ import { canEditCourse, hasAnyRole } from "@/lib/rbac";
 import { calculateCourseCompletion, lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
+import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
 
 export async function GET(req: Request) {
   const actor = await getServerActor();
@@ -81,6 +82,7 @@ export async function GET(req: Request) {
     });
   }
 
+  await ensureFallbackStateLoaded();
   const learners = lmsStore.users
     .filter((u) => u.role === "STUDENT")
     .filter((u) => lmsStore.enrollments.get(u.id)?.has(course.id))

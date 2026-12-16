@@ -3,6 +3,7 @@ import { getServerActor } from "@/lib/auth";
 import { canViewCourseContent } from "@/lib/rbac";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
 
 export async function GET(req: Request) {
   const actor = await getServerActor();
@@ -58,6 +59,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ items: visible });
   }
 
+  await ensureFallbackStateLoaded(true);
   const visibleQuizzes = lmsStore.quizzes
     .filter((q) => !courseId || q.courseId === courseId)
     .filter((q) => {

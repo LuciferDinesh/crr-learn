@@ -6,6 +6,7 @@ import { createQuestionSchema } from "@/lib/validation";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 
 async function ensureCourseQuiz(courseId: string) {
   const prisma = getPrisma();
@@ -69,6 +70,7 @@ export async function GET(req: Request) {
     });
   }
 
+  await ensureFallbackStateLoaded();
   const items = lmsStore.questionBank.filter((q) => !courseId || q.courseId === courseId);
   return NextResponse.json({ items });
 }
@@ -137,6 +139,7 @@ export async function POST(req: Request) {
     );
   }
 
+  await ensureFallbackStateLoaded(true);
   const question = {
     id: `q-${crypto.randomBytes(4).toString("hex")}`,
     ...parsed.data,
@@ -147,6 +150,7 @@ export async function POST(req: Request) {
   if (quiz) {
     quiz.questions.push(question);
   }
+  await saveFallbackState();
 
   return NextResponse.json({ requestId, question }, { status: 201 });
 }

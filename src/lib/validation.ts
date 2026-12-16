@@ -116,6 +116,7 @@ export const adminUserUpdateSchema = z
     rollOrEmpId: z.string().trim().min(2).max(30).optional(),
     role: z.enum(["STUDENT", "TEACHER", "COORDINATOR", "COLLEGE_ADMIN"]).optional(),
     departmentCode: deptCodeEnum.optional(),
+    classSection: z.string().trim().max(60).optional(),
     newPassword: z.string().min(6).max(128).optional(),
   })
   .refine(
@@ -125,6 +126,7 @@ export const adminUserUpdateSchema = z
       val.rollOrEmpId !== undefined ||
       val.role !== undefined ||
       val.departmentCode !== undefined ||
+      val.classSection !== undefined ||
       val.newPassword !== undefined,
     { message: "Provide at least one field to update" },
   );

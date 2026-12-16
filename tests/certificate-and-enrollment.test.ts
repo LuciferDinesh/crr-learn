@@ -17,7 +17,7 @@ vi.mock("@/lib/auth", () => ({
   getServerActor: async () => mockActor,
 }));
 
-import { POST as postCert, PATCH as patchCert } from "@/app/api/v1/certificates/route";
+import { GET as getCert, POST as postCert, PATCH as patchCert } from "@/app/api/v1/certificates/route";
 import { POST as postCohortEnroll } from "@/app/api/v1/admin/enrollments/route";
 
 describe("Certificate Lifecycle & Cohort Enrollment", () => {
@@ -103,5 +103,35 @@ describe("Certificate Lifecycle & Cohort Enrollment", () => {
     expect(admRevoke.status).toBe(200);
     const revJson = (await admRevoke.json()) as { certificate: { status: string } };
     expect(revJson.certificate.status).toBe("REVOKED");
+  });
+
+  it("issues and lists certificates using each student's actual roll number", async () => {
+    mockActor = {
+      userId: "user-student-csc-1",
+      email: "23b81a4623@gmail.com",
+      fullName: "Dinesh (23B81A4623)",
+      rollOrEmpId: "23B81A4623",
+      departmentCode: "CSC",
+      roles: ["STUDENT"],
+      assignedCourseIds: [],
+      enrolledCourseIds: ["course-cs301"],
+      scopedDepartmentCodes: [],
+    };
+
+    const issueRes = await postCert(
+      new Request("http://localhost/api/v1/certificates", {
+        method: "POST",
+        body: JSON.stringify({ courseId: "course-cs301" }),
+      }),
+    );
+    expect([200, 201]).toContain(issueRes.status);
+    const issueJson = (await issueRes.json()) as { certificate: { rollNo: string } };
+    expect(issueJson.certificate.rollNo).toBe("23B81A4623");
+
+    const listRes = await getCert();
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { items: Array<{ rollNo: string }> };
+    expect(listJson.items.some((c) => c.rollNo === "23B81A4623")).toBe(true);
+    expect(listJson.items.some((c) => c.rollNo === "22B81A0512")).toBe(false);
   });
 });

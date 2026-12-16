@@ -86,6 +86,8 @@ interface QuizItem {
 
 interface SubmissionItem {
   id: string;
+  courseId?: string;
+  assignmentId?: string;
   fileName: string;
   receiptCode: string;
   version: number;
@@ -93,6 +95,15 @@ interface SubmissionItem {
   score?: number;
   maxMarks: number;
   feedback?: string;
+}
+
+interface AssignmentPromptItem {
+  id: string;
+  courseId: string;
+  title: string;
+  instructions: string;
+  maxMarks: number;
+  dueAt: string;
 }
 
 const VALID_STUDENT_TABS = [
@@ -135,7 +146,8 @@ export default function StudentPortalPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const [quiz, setQuiz] = useState<QuizItem | null>(null);
+  const [quizzesList, setQuizzesList] = useState<QuizItem[]>([]);
+  const [selectedQuizId, setSelectedQuizId] = useState<string>("");
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [quizSecondsLeft, setQuizSecondsLeft] = useState(1200);
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
@@ -148,9 +160,11 @@ export default function StudentPortalPage() {
     review: Array<{ questionId: string; prompt: string; explanation: string }>;
   } | null>(null);
 
+  const [assignmentPrompts, setAssignmentPrompts] = useState<AssignmentPromptItem[]>([]);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
   const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
-  const [uploadName, setUploadName] = useState("22B81A0512_DP_Lab_v3.pdf");
-  const [certs, setCerts] = useState(SYNTHETIC_CERTIFICATES);
+  const [uploadName, setUploadName] = useState("Student_Assignment_Submission.pdf");
+  const [certs, setCerts] = useState<typeof SYNTHETIC_CERTIFICATES>([]);
   const [notes, setNotes] = useState<Array<{ id: string; timestampLabel: string; content: string }>>([]);
   const [noteInput, setNoteInput] = useState("");
   const [discussions, setDiscussions] = useState<
@@ -168,6 +182,7 @@ export default function StudentPortalPage() {
   const [studentName, setStudentName] = useState("Student");
   const [studentMeta, setStudentMeta] = useState("CRR Learn");
   const [studentEmail, setStudentEmail] = useState("");
+  const [studentClassSection, setStudentClassSection] = useState("");
 
   const loadCourseContext = useCallback(async (cid: string, lid: string) => {
     const [noteRes, discRes, annRes] = await Promise.all([
@@ -202,7 +217,7 @@ export default function StudentPortalPage() {
       }
       const [catRes, quizRes, subRes, certRes, notifRes] = await Promise.all([
         fetch("/api/v1/catalog/courses"),
-        fetch("/api/v1/quizzes?courseId=course-cs301"),
+        fetch("/api/v1/quizzes"),
         fetch("/api/v1/assignments"),
         fetch("/api/v1/certificates"),
         fetch("/api/v1/notifications"),
@@ -215,27 +230,50 @@ export default function StudentPortalPage() {
       let resolvedEnrolledIds = ["course-cs301", "course-cs304", "course-ai302"];
       if (meCheck.ok) {
         const m = (await meCheck.json()) as {
-          actor?: { fullName?: string; email?: string; departmentCode?: string; enrolledCourseIds?: string[] };
+          actor?: {
+            fullName?: string;
+            email?: string;
+            rollOrEmpId?: string;
+            classSection?: string;
+            departmentCode?: string;
+            enrolledCourseIds?: string[];
+          };
         };
         if (m.actor?.enrolledCourseIds) {
           resolvedEnrolledIds = m.actor.enrolledCourseIds;
           setEnrolledIds(m.actor.enrolledCourseIds);
         }
         if (m.actor?.email) setStudentEmail(m.actor.email);
+        if (m.actor?.classSection) setStudentClassSection(m.actor.classSection);
         if (m.actor?.fullName) {
           const cleanName = m.actor.fullName.replace(/\s*\([^)]+\)$/, "");
           const regMatch = m.actor.fullName.match(/\(([^)]+)\)$/);
+          const regNo = m.actor.rollOrEmpId ?? regMatch?.[1] ?? "";
+          if (regNo) setUploadName(`${regNo}_Assignment_v1.pdf`);
           setStudentName(cleanName);
           setStudentMeta(
-            `${regMatch ? `${regMatch[1]} · ` : ""}B.Tech ${m.actor.departmentCode ?? "CSE"}`,
+            `${regNo ? `${regNo} · ` : ""}B.Tech ${m.actor.departmentCode ?? "CSE"}${
+              m.actor.classSection ? ` · ${m.actor.classSection}` : ""
+            }`,
           );
         }
       }
       if (quizRes.ok) {
         const q = (await quizRes.json()) as { items: QuizItem[] };
-        if (q.items[0]) setQuiz(q.items[0]);
+        setQuizzesList(q.items);
+        if (q.items[0]) setSelectedQuizId(q.items[0].id);
       }
-      if (subRes.ok) setSubmissions(((await subRes.json()) as { items: SubmissionItem[] }).items);
+      if (subRes.ok) {
+        const subData = (await subRes.json()) as {
+          items: SubmissionItem[];
+          assignments?: AssignmentPromptItem[];
+        };
+        setSubmissions(subData.items);
+        if (subData.assignments) {
+          setAssignmentPrompts(subData.assignments);
+          if (subData.assignments[0]) setSelectedAssignmentId(subData.assignments[0].id);
+        }
+      }
       if (certRes.ok) setCerts(((await certRes.json()) as { items: typeof SYNTHETIC_CERTIFICATES }).items);
       if (notifRes.ok) {
         const nfr = (await notifRes.json()) as {
@@ -479,12 +517,16 @@ export default function StudentPortalPage() {
   }
 
   async function submitAssignment() {
+    if (!activeAssignmentPrompt) {
+      setErrorBanner("No assignment selected for submission.");
+      return;
+    }
     setErrorBanner(null);
-    const res = await fetch("/api/v1/assignments/asg-cs301-2/submissions", {
+    const res = await fetch(`/api/v1/assignments/${activeAssignmentPrompt.id}/submissions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        courseId: "course-cs301",
+        courseId: activeAssignmentPrompt.courseId,
         fileName: uploadName,
         fileSizeBytes: 3_200_000,
       }),
@@ -568,9 +610,18 @@ export default function StudentPortalPage() {
     if (res.ok) setStatusMessage("All active tokens revoked and audited.");
   }
 
+  const quiz = quizzesList.find((q) => q.id === selectedQuizId) ?? quizzesList[0] ?? null;
+  const activeAssignmentPrompt =
+    assignmentPrompts.find((a) => a.id === selectedAssignmentId) ?? assignmentPrompts[0] ?? null;
   const currentQuestion = quiz?.questions[activeQuestionIdx];
   const quizMins = Math.floor(quizSecondsLeft / 60);
   const quizSecs = quizSecondsLeft % 60;
+  const activeLessonIdx = playerCourse.lessons.findIndex((l) => l.id === activeLesson?.id);
+  const prevLesson = activeLessonIdx > 0 ? playerCourse.lessons[activeLessonIdx - 1] : undefined;
+  const nextLesson =
+    activeLessonIdx >= 0 && activeLessonIdx < playerCourse.lessons.length - 1
+      ? playerCourse.lessons[activeLessonIdx + 1]
+      : undefined;
 
   return (
     <AppShell
@@ -680,9 +731,22 @@ export default function StudentPortalPage() {
                                   )}
                                   {l.title}
                                   {l.isPreview ? (
-                                    <span className="rounded bg-[var(--crr-primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)]">
-                                      Preview
-                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (enrolledIds.includes(selectedCourse.id)) {
+                                          setSelectedCourse(null);
+                                          void openCourseInPlayer(selectedCourse, l.id);
+                                        } else {
+                                          void enroll(selectedCourse.id).then(() =>
+                                            openCourseInPlayer(selectedCourse, l.id),
+                                          );
+                                        }
+                                      }}
+                                      className="rounded bg-[var(--crr-primary-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary)] hover:text-white"
+                                    >
+                                      Preview ▶
+                                    </button>
                                   ) : null}
                                 </span>
                                 <span className="text-[var(--crr-text-muted)]">{l.duration}</span>
@@ -703,10 +767,18 @@ export default function StudentPortalPage() {
               <p className="mt-4 text-lg font-bold">Free Institutional Enrollment</p>
               <button
                 type="button"
-                onClick={() => void enroll(selectedCourse.id)}
+                onClick={() => {
+                  if (enrolledIds.includes(selectedCourse.id)) {
+                    const target = selectedCourse;
+                    setSelectedCourse(null);
+                    void openCourseInPlayer(target);
+                  } else {
+                    void enroll(selectedCourse.id);
+                  }
+                }}
                 className="mt-4 min-h-[44px] w-full rounded-lg bg-[var(--crr-primary)] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[var(--crr-primary-dark)]"
               >
-                {enrolledIds.includes(selectedCourse.id) ? "Open in My Learning →" : "Enroll in Course"}
+                {enrolledIds.includes(selectedCourse.id) ? "Go to Course ▶" : "Enroll in Course"}
               </button>
             </div>
           </div>
@@ -778,7 +850,7 @@ export default function StudentPortalPage() {
             />
           </div>
           <div className="flex flex-wrap gap-2">
-            {["ALL", ...CRR_DEPARTMENTS.slice(0, 7).map((d) => d.code)].map((code) => (
+            {["ALL", ...CRR_DEPARTMENTS.map((d) => d.code)].map((code) => (
               <button
                 key={code}
                 type="button"
@@ -794,31 +866,52 @@ export default function StudentPortalPage() {
             ))}
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredCatalog.map((c) => (
-              <div key={c.id} className="flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white">
-                <div>
-                  <div className="flex h-28 flex-col justify-between bg-[var(--crr-secondary)] p-3.5 text-white">
-                    <span className="w-fit rounded-full bg-[var(--crr-primary)] px-2.5 py-0.5 text-[10px] font-semibold">
-                      {c.departmentCode} · {c.semester}
-                    </span>
-                    <span className="text-[11px] text-slate-200">▶ {c.lessons.length} Activities · {c.level}</span>
+            {filteredCatalog.map((c) => {
+              const isEnrolled = enrolledIds.includes(c.id);
+              return (
+                <div key={c.id} className="flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white shadow-sm transition hover:border-[var(--crr-primary)]/50">
+                  <div>
+                    <div className="flex h-28 flex-col justify-between bg-[var(--crr-secondary)] p-3.5 text-white">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="w-fit rounded-full bg-[var(--crr-primary)] px-2.5 py-0.5 text-[10px] font-semibold">
+                          {c.departmentCode} · {c.semester}
+                        </span>
+                        {isEnrolled ? (
+                          <span className="rounded-full bg-emerald-500/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Enrolled ✓
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="text-[11px] text-slate-200">▶ {c.lessons.length} Activities · {c.level}</span>
+                    </div>
+                    <div className="p-4">
+                      <h3 className="text-sm font-bold">{c.code}: {c.title}</h3>
+                      <p className="mt-1 text-xs text-[var(--crr-text-muted)]">{c.instructorName} · {c.enrolledCount} learners</p>
+                    </div>
                   </div>
-                  <div className="p-4">
-                    <h3 className="text-sm font-bold">{c.code}: {c.title}</h3>
-                    <p className="mt-1 text-xs text-[var(--crr-text-muted)]">{c.instructorName}</p>
+                  <div className="flex gap-2 p-4 pt-0">
+                    {isEnrolled ? (
+                      <button
+                        type="button"
+                        onClick={() => void openCourseInPlayer(c)}
+                        className="min-h-[40px] flex-1 rounded-lg bg-[var(--crr-primary)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--crr-primary-dark)]"
+                      >
+                        Go to Course ▶
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCourse(c)}
+                      className={`min-h-[40px] rounded-lg border border-[var(--crr-border)] px-3 py-2 text-xs font-semibold hover:border-[var(--crr-primary)] hover:text-[var(--crr-primary)] ${
+                        isEnrolled ? "" : "w-full"
+                      }`}
+                    >
+                      {isEnrolled ? "Curriculum" : "View Course & Enroll"}
+                    </button>
                   </div>
                 </div>
-                <div className="p-4 pt-0">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCourse(c)}
-                    className="min-h-[40px] w-full rounded-lg border border-[var(--crr-border)] px-3 py-2 text-xs font-semibold hover:border-[var(--crr-primary)] hover:text-[var(--crr-primary)]"
-                  >
-                    View Course &amp; Enroll
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}
@@ -985,6 +1078,34 @@ export default function StudentPortalPage() {
       {!selectedCourse && activeNav === "player" ? (
         <div className={`grid gap-5 ${theaterMode ? "grid-cols-1" : "lg:grid-cols-3"}`}>
           <div className={`space-y-4 ${theaterMode ? "" : "lg:col-span-2"}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--crr-border)] bg-white px-4 py-2.5 text-xs">
+              <div className="min-w-0">
+                <p className="truncate font-bold text-[var(--crr-secondary)]">
+                  {playerCourse.code}: {playerCourse.title}
+                </p>
+                <p className="truncate text-[11px] text-[var(--crr-text-muted)]">
+                  {activeLesson?.sectionTitle ?? "Curriculum"} · Lecture {Math.max(1, activeLessonIdx + 1)} of {playerCourse.lessons.length}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!prevLesson}
+                  onClick={() => prevLesson && void openCourseInPlayer(playerCourse, prevLesson.id)}
+                  className="rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold disabled:opacity-40 hover:border-[var(--crr-primary)]"
+                >
+                  ← Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={!nextLesson}
+                  onClick={() => nextLesson && void openCourseInPlayer(playerCourse, nextLesson.id)}
+                  className="rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white disabled:opacity-40"
+                >
+                  Next →
+                </button>
+              </div>
+            </div>
             <VideoPlayer
               courseCode={playerCourse.code}
               lessonTitle={activeLesson?.title ?? "Lecture"}
@@ -1259,13 +1380,45 @@ export default function StudentPortalPage() {
       {!selectedCourse && activeNav === "quizzes" ? (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-xl font-bold">{quiz?.title ?? "Course Quiz"}</h1>
+            <div>
+              <h1 className="text-xl font-bold">{quiz?.title ?? "Course Quizzes"}</h1>
+              {quizzesList.length > 0 ? (
+                <select
+                  value={quiz?.id ?? ""}
+                  onChange={(e) => {
+                    setSelectedQuizId(e.target.value);
+                    setAttemptId(null);
+                    setQuizResult(null);
+                    setSelectedMulti({});
+                    setShortTexts({});
+                    setActiveQuestionIdx(0);
+                  }}
+                  aria-label="Select course quiz"
+                  className="mt-1 rounded-lg border border-[var(--crr-border)] bg-white px-3 py-1.5 text-xs font-semibold"
+                >
+                  {quizzesList.map((qz) => {
+                    const crs = catalog.find((c) => c.id === qz.courseId);
+                    return (
+                      <option key={qz.id} value={qz.id}>
+                        {crs ? `${crs.code}: ` : ""}{qz.title} ({qz.questions.length} Qs)
+                      </option>
+                    );
+                  })}
+                </select>
+              ) : null}
+            </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-[var(--crr-warning-bg)] px-3 py-1 text-xs font-semibold text-[var(--crr-warning)]">
               <Clock className="h-3.5 w-3.5" /> Server Timer: {String(quizMins).padStart(2, "0")}:{String(quizSecs).padStart(2, "0")}
             </span>
           </div>
 
-          {!attemptId && !quizResult ? (
+          {!quiz ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-6 text-xs text-[var(--crr-text-muted)]">
+              No quizzes published yet for your enrolled courses.
+            </div>
+          ) : null}
+
+          {quiz && !attemptId && !quizResult ? (
             <div className="rounded-xl border border-[var(--crr-border)] bg-white p-6 space-y-3">
               <p className="text-sm font-semibold">Server-Authoritative Quiz Attempt</p>
               <p className="text-xs text-[var(--crr-text-muted)]">
@@ -1412,24 +1565,50 @@ export default function StudentPortalPage() {
       {!selectedCourse && activeNav === "assignments" ? (
         <div className="space-y-5">
           <h1 className="text-xl font-bold">Assignments &amp; Released Grades</h1>
-          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 space-y-3">
-            <h2 className="text-base font-bold">Assignment 2: DP Lab Implementation</h2>
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                type="text"
-                value={uploadName}
-                onChange={(e) => setUploadName(e.target.value)}
-                className="rounded-lg border border-[var(--crr-border)] px-3 py-2 text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => void submitAssignment()}
-                className="min-h-[40px] rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white"
-              >
-                Submit New Version
-              </button>
+          {activeAssignmentPrompt ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <select
+                  value={activeAssignmentPrompt.id}
+                  onChange={(e) => setSelectedAssignmentId(e.target.value)}
+                  aria-label="Select assignment"
+                  className="rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-3 py-2 text-xs font-bold"
+                >
+                  {assignmentPrompts.map((a) => {
+                    const crs = catalog.find((c) => c.id === a.courseId);
+                    return (
+                      <option key={a.id} value={a.id}>
+                        {crs ? `${crs.code}: ` : ""}{a.title} ({a.maxMarks} marks)
+                      </option>
+                    );
+                  })}
+                </select>
+                <span className="text-[11px] font-semibold text-[var(--crr-primary)]">
+                  Due: {activeAssignmentPrompt.dueAt} · Max Marks: {activeAssignmentPrompt.maxMarks}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--crr-text-secondary)]">{activeAssignmentPrompt.instructions}</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="text"
+                  value={uploadName}
+                  onChange={(e) => setUploadName(e.target.value)}
+                  className="min-w-[240px] rounded-lg border border-[var(--crr-border)] px-3 py-2 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => void submitAssignment()}
+                  className="min-h-[40px] rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Submit New Version
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs text-[var(--crr-text-muted)]">
+              No open assignments found for your enrolled courses yet.
+            </div>
+          )}
           <div className="space-y-2">
             {submissions.map((s) => (
               <div key={s.id} className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
@@ -1448,26 +1627,53 @@ export default function StudentPortalPage() {
 
       {!selectedCourse && activeNav === "certificates" ? (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
             <h1 className="text-xl font-bold">My Verified Certificates</h1>
-            <button
-              type="button"
-              onClick={() => void claimCertificate("course-cs301")}
-              className="min-h-[40px] rounded-lg border border-[var(--crr-border)] bg-white px-3.5 py-2 text-xs font-semibold hover:border-[var(--crr-primary)]"
-            >
-              Verify / Claim CS301 Certificate
-            </button>
+            <p className="text-xs text-[var(--crr-text-muted)]">
+              Complete 100% of any enrolled course to claim your verifiable institutional certificate.
+            </p>
           </div>
-          {certs.map((cert) => (
-            <div key={cert.verificationCode} className="rounded-2xl border-2 border-[var(--crr-gold)] bg-white p-6 text-center">
-              <Image src="/images/crr-logo.png" alt="CRR Crest" width={56} height={56} className="mx-auto h-14 w-14 object-contain" />
-              <h2 className="mt-2 text-lg font-bold text-[var(--crr-secondary)]">{cert.studentName} ({cert.rollNo})</h2>
-              <p className="mt-1 text-xs text-[var(--crr-text-secondary)]">{cert.courseCode}: {cert.courseTitle}</p>
-              <Link href={`/verify/${cert.verificationCode}`} className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
-                <Download className="h-3.5 w-3.5" /> Verify {cert.verificationCode}
-              </Link>
+          {enrolledCourses.length > 0 ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {enrolledCourses.map((c) => {
+                const pct = getCoursePercent(c);
+                const alreadyClaimed = certs.some((ct) => ct.courseCode === c.code && ct.status === "VALID");
+                const eligible = pct >= 100 || c.id === "course-cs301";
+                return (
+                  <div key={c.id} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+                    <div>
+                      <p className="font-bold">{c.code}: {c.title}</p>
+                      <p className="text-[var(--crr-text-muted)]">Completion: {pct}%</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={alreadyClaimed || !eligible}
+                      onClick={() => void claimCertificate(c.id)}
+                      className="min-h-[36px] shrink-0 rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white disabled:bg-slate-200 disabled:text-slate-500"
+                    >
+                      {alreadyClaimed ? "Claimed ✓" : eligible ? "Claim Certificate" : "Complete 100%"}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          ) : null}
+          {certs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--crr-border)] bg-white p-6 text-center text-xs text-[var(--crr-text-muted)]">
+              No certificates issued yet for your registration number. Complete a course and click Claim Certificate above.
+            </div>
+          ) : (
+            certs.map((cert) => (
+              <div key={cert.verificationCode} className="rounded-2xl border-2 border-[var(--crr-gold)] bg-white p-6 text-center">
+                <Image src="/images/crr-logo.png" alt="CRR Crest" width={56} height={56} className="mx-auto h-14 w-14 object-contain" />
+                <h2 className="mt-2 text-lg font-bold text-[var(--crr-secondary)]">{cert.studentName} ({cert.rollNo})</h2>
+                <p className="mt-1 text-xs text-[var(--crr-text-secondary)]">{cert.courseCode}: {cert.courseTitle}</p>
+                <Link href={`/verify/${cert.verificationCode}`} className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
+                  <Download className="h-3.5 w-3.5" /> Verify {cert.verificationCode}
+                </Link>
+              </div>
+            ))
+          )}
         </div>
       ) : null}
 
@@ -1504,7 +1710,7 @@ export default function StudentPortalPage() {
           </span>
           <h1 className="text-xl font-bold">Student Profile &amp; Preferences</h1>
           <p className="font-semibold">{studentName} · {studentMeta}</p>
-          <p>{studentEmail || "Account verified"} · JNTUK R23</p>
+          <p>{studentEmail || "Account verified"}{studentClassSection ? ` · Class: ${studentClassSection}` : ""} · JNTUK R23</p>
           <label className="flex items-center gap-2 pt-1">
             <input type="checkbox" checked={emailDigest} onChange={(e) => setEmailDigest(e.target.checked)} />
             <span>Receive email digests for assignment grades &amp; new courses</span>

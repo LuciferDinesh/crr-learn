@@ -1754,6 +1754,38 @@ export default function TeacherStudioPage() {
           </div>
         </div>
       ) : null}
+
+      {activeNav === "notifications" ? (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold">Faculty Studio Alerts &amp; Activity</h1>
+          <div className="grid gap-3 sm:grid-cols-2 text-xs">
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4 space-y-2">
+              <p className="font-bold text-[var(--crr-secondary)]">
+                Grading Queue: {submissions.filter((s) => s.status !== "GRADED").length} pending submission(s)
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveNav("grading")}
+                className="rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
+              >
+                Review Submissions →
+              </button>
+            </div>
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4 space-y-2">
+              <p className="font-bold text-[var(--crr-secondary)]">
+                Student Q&amp;A: {discussions.filter((d) => !d.reply).length} unanswered thread(s)
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveNav("learners")}
+                className="rounded-lg bg-[var(--crr-secondary)] px-3 py-1.5 font-semibold text-white"
+              >
+                Reply in Q&amp;A →
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
 }

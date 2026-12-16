@@ -89,6 +89,7 @@ export interface ManagedUserRecord {
   rollOrEmpId: string;
   role: Role;
   departmentCode: string;
+  classSection?: string;
   mfaEnabled: boolean;
   passwordHash: string;
   activeSessionIds: string[];
@@ -333,6 +334,7 @@ class InMemoryLmsStore {
       rollOrEmpId: "22B81A0512",
       role: "STUDENT",
       departmentCode: "CSE",
+      classSection: "III B.Tech CSE - A",
       mfaEnabled: false,
       passwordHash: hashPassword("CrrStudent@2026"),
       activeSessionIds: [],
@@ -345,6 +347,7 @@ class InMemoryLmsStore {
       rollOrEmpId: "22B81A0528",
       role: "STUDENT",
       departmentCode: "CSE",
+      classSection: "III B.Tech CSE - A",
       mfaEnabled: false,
       passwordHash: hashPassword("CrrStudent@2026"),
       activeSessionIds: [],

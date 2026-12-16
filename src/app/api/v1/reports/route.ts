@@ -4,6 +4,7 @@ import { hasAnyRole } from "@/lib/rbac";
 import { CRR_DEPARTMENTS } from "@/data/crr-demo-store";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
 
 export async function GET(req: Request) {
   const actor = await getServerActor();
@@ -40,6 +41,7 @@ export async function GET(req: Request) {
       totalEnrollments: d.courses.reduce((sum, c) => sum + c._count.enrollments, 0),
     }));
   } else {
+    await ensureFallbackStateLoaded();
     rows = CRR_DEPARTMENTS.map((dept) => {
       const deptCourses = lmsStore.courses.filter((c) => c.departmentCode === dept.code);
       const enrolled = deptCourses.reduce((sum, c) => sum + c.enrolledCount, 0);

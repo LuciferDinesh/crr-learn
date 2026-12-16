@@ -24,6 +24,7 @@ import {
   EyeOff,
   Save,
   X,
+  GraduationCap,
 } from "lucide-react";
 
 const ADMIN_NAV: NavItem[] = [
@@ -52,8 +53,17 @@ interface ManagedUser {
   rollOrEmpId: string;
   role: string;
   departmentCode: string;
+  classSection?: string;
   mfaEnabled: boolean;
   activeSessionCount?: number;
+}
+
+interface ReportRow {
+  departmentCode: string;
+  departmentName: string;
+  nbaAccredited: boolean;
+  publishedCourses: number;
+  totalEnrollments: number;
 }
 
 interface DepartmentItem {
@@ -112,10 +122,12 @@ const VALID_ADMIN_TABS = [
 export default function AdminConsolePage() {
   const [activeNav, setActiveNav] = usePersistedTab("overview", VALID_ADMIN_TABS);
   const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [userClasses, setUserClasses] = useState<string[]>([]);
   const [courses, setCourses] = useState<CRRCourse[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [certificates, setCertificates] = useState<CertificateRow[]>([]);
+  const [reports, setReports] = useState<ReportRow[]>([]);
   const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
   const [settings, setSettings] = useState<PlatformSettingsState>({
     requireAdminApproval: true,
@@ -130,15 +142,22 @@ export default function AdminConsolePage() {
   const adminMeta = "Principal / College Admin";
   const [reviewOutcome, setReviewOutcome] = useState<string | null>(null);
   const [cohortDept, setCohortDept] = useState("CSE");
+  const [cohortClassSection, setCohortClassSection] = useState("ALL");
   const [cohortCourseId, setCohortCourseId] = useState("course-cs301");
 
-  // Invite user & CSV importer
+  // Invite user & Class-wise CSV importer
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRoll, setInviteRoll] = useState("");
   const [invitePassword, setInvitePassword] = useState("");
   const [inviteRole, setInviteRole] = useState<"STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN">("STUDENT");
   const [inviteDept, setInviteDept] = useState("CSE");
+  const [inviteClassSection, setInviteClassSection] = useState("III B.Tech CSE - A");
+
+  // User list filters
+  const [userSearchFilter, setUserSearchFilter] = useState("");
+  const [userDeptFilter, setUserDeptFilter] = useState("ALL");
+  const [userClassFilter, setUserClassFilter] = useState("ALL");
 
   // Edit user drawer
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -147,6 +166,7 @@ export default function AdminConsolePage() {
   const [editRollOrEmpId, setEditRollOrEmpId] = useState("");
   const [editRole, setEditRole] = useState<"STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN">("STUDENT");
   const [editDept, setEditDept] = useState("CSE");
+  const [editClassSection, setEditClassSection] = useState("");
   const [editPassword, setEditPassword] = useState("");
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [editUserError, setEditUserError] = useState<string | null>(null);
@@ -155,24 +175,30 @@ export default function AdminConsolePage() {
     "regd number,name,mail id\n22B81A0545,A. Sai Kiran,saikiran@gmail.com\n22B81A4211,K. Divya Sree,divyasree@outlook.com",
   );
   const [csvDefaultDept, setCsvDefaultDept] = useState("CSE");
+  const [csvProgramYear, setCsvProgramYear] = useState("III B.Tech");
+  const [csvSectionLetter, setCsvSectionLetter] = useState("A");
+  const [csvCustomClass, setCsvCustomClass] = useState("");
   const [csvAutoEnroll, setCsvAutoEnroll] = useState(true);
+  const [csvEnrollCourseId, setCsvEnrollCourseId] = useState("");
 
   // Category & Certificate Revocation
   const [newCategoryName, setNewCategoryName] = useState("");
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
 
   const refreshAdmin = useCallback(async () => {
-    const [uRes, cRes, dRes, certRes, aRes, sRes] = await Promise.all([
+    const [uRes, cRes, dRes, certRes, aRes, sRes, rRes] = await Promise.all([
       fetch("/api/v1/admin/users"),
       fetch("/api/v1/teacher/courses"),
       fetch("/api/v1/admin/departments"),
       fetch("/api/v1/certificates"),
       fetch("/api/v1/audit"),
       fetch("/api/v1/admin/settings"),
+      fetch("/api/v1/reports"),
     ]);
     if (uRes.ok) {
-      const u = (await uRes.json()) as { items: ManagedUser[] };
+      const u = (await uRes.json()) as { items: ManagedUser[]; classes?: string[] };
       setUsers(u.items);
+      setUserClasses(u.classes ?? []);
     }
     if (cRes.ok) {
       const c = (await cRes.json()) as { items: CRRCourse[] };
@@ -198,6 +224,10 @@ export default function AdminConsolePage() {
       const s = (await sRes.json()) as { settings: PlatformSettingsState };
       setSettings(s.settings);
     }
+    if (rRes.ok) {
+      const r = (await rRes.json()) as { items: ReportRow[] };
+      setReports(r.items);
+    }
   }, []);
 
   useEffect(() => {
@@ -215,6 +245,24 @@ export default function AdminConsolePage() {
     void init();
   }, [refreshAdmin]);
 
+  const resolvedCsvClass =
+    csvCustomClass.trim() || `${csvProgramYear} ${csvDefaultDept} - ${csvSectionLetter}`;
+
+  function downloadSampleClassCsv() {
+    const sample = [
+      "regd number,name,mail id,class",
+      `22B81A0545,A. Sai Kiran,saikiran@gmail.com,${resolvedCsvClass}`,
+      `22B81A4211,K. Divya Sree,divyasree@outlook.com,${resolvedCsvClass}`,
+    ].join("\n");
+    const blob = new Blob([sample], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `crr-learn-${csvDefaultDept.toLowerCase()}-class-template.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function inviteUser() {
     if (!inviteName.trim() || !inviteEmail.trim() || !inviteRoll.trim()) return;
     const res = await fetch("/api/v1/admin/users", {
@@ -226,6 +274,9 @@ export default function AdminConsolePage() {
         rollOrEmpId: inviteRoll.trim(),
         role: inviteRole,
         departmentCode: inviteDept,
+        ...(inviteRole === "STUDENT" && inviteClassSection.trim()
+          ? { classSection: inviteClassSection.trim() }
+          : {}),
         ...(invitePassword.trim() ? { password: invitePassword.trim() } : {}),
       }),
     });
@@ -249,20 +300,24 @@ export default function AdminConsolePage() {
       body: JSON.stringify({
         csvText: csvRoster,
         defaultDepartmentCode: csvDefaultDept,
+        defaultClassSection: resolvedCsvClass,
         autoEnrollDeptCourses: csvAutoEnroll,
+        enrollCourseIds: csvEnrollCourseId ? [csvEnrollCourseId] : [],
       }),
     });
     const data = (await res.json()) as {
       createdCount?: number;
       updatedCount?: number;
+      defaultClassSection?: string;
+      enrolledCount?: number;
       errors?: Array<{ line: number; reason: string }>;
       error?: string;
     };
     if (res.ok) {
       setReviewOutcome(
-        `CSV import complete: ${data.createdCount ?? 0} created, ${data.updatedCount ?? 0} updated (password = regd number).${
-          data.errors?.length ? ` ${data.errors.length} row(s) skipped.` : ""
-        }`,
+        `Class ${data.defaultClassSection ?? resolvedCsvClass} import: ${data.createdCount ?? 0} created, ${data.updatedCount ?? 0} updated${
+          data.enrolledCount ? `, ${data.enrolledCount} course enrollments applied` : ""
+        } (password = regd number).${data.errors?.length ? ` ${data.errors.length} row(s) skipped.` : ""}`,
       );
       await refreshAdmin();
     } else {
@@ -305,6 +360,7 @@ export default function AdminConsolePage() {
     setEditRollOrEmpId(user.rollOrEmpId);
     setEditRole(user.role as "STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN");
     setEditDept(user.departmentCode);
+    setEditClassSection(user.classSection ?? "");
     setEditPassword("");
     setShowEditPassword(false);
     setEditUserError(null);
@@ -354,6 +410,7 @@ export default function AdminConsolePage() {
           rollOrEmpId: trimmedRoll,
           role: editRole,
           departmentCode: editDept,
+          classSection: editClassSection.trim(),
           ...(trimmedPassword ? { newPassword: trimmedPassword } : {}),
         }),
       });
@@ -450,13 +507,16 @@ export default function AdminConsolePage() {
       body: JSON.stringify({
         courseId: cohortCourseId,
         departmentCode: cohortDept,
+        ...(cohortClassSection !== "ALL" ? { classSection: cohortClassSection } : {}),
         enrollmentType: "MANDATORY",
       }),
     });
     const data = (await res.json()) as { enrolledStudents?: number; error?: string };
     if (res.ok) {
+      const targetLabel =
+        cohortClassSection !== "ALL" ? `${cohortClassSection} (${cohortDept})` : `${cohortDept} dept`;
       setReviewOutcome(
-        `Bulk enrolled ${data.enrolledStudents ?? 0} ${cohortDept} student(s) into ${cohortCourseId} (audited).`,
+        `Bulk enrolled ${data.enrolledStudents ?? 0} student(s) in ${targetLabel} into ${cohortCourseId} (audited).`,
       );
       await refreshAdmin();
     } else {
@@ -490,6 +550,27 @@ export default function AdminConsolePage() {
   }
 
   const pendingCourses = courses.filter((c) => c.status === "IN_REVIEW");
+  const filteredUsers = users.filter((u) => {
+    if (userDeptFilter !== "ALL" && u.departmentCode !== userDeptFilter) return false;
+    if (userClassFilter === "UNASSIGNED" && u.classSection) return false;
+    if (
+      userClassFilter !== "ALL" &&
+      userClassFilter !== "UNASSIGNED" &&
+      (u.classSection ?? "") !== userClassFilter
+    ) {
+      return false;
+    }
+    if (userSearchFilter.trim()) {
+      const q = userSearchFilter.toLowerCase();
+      return (
+        u.fullName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.rollOrEmpId.toLowerCase().includes(q) ||
+        (u.classSection ?? "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   return (
     <AppShell
@@ -559,6 +640,14 @@ export default function AdminConsolePage() {
                     ))}
                   </select>
                 </div>
+                {inviteRole === "STUDENT" ? (
+                  <input
+                    value={inviteClassSection}
+                    onChange={(e) => setInviteClassSection(e.target.value)}
+                    placeholder="Class / Section (e.g. III B.Tech CSE - A)"
+                    className="rounded-lg border border-[var(--crr-border)] p-2 sm:col-span-2"
+                  />
+                ) : null}
               </div>
               <button type="button" onClick={() => void inviteUser()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white">
                 Provision User Account
@@ -567,52 +656,128 @@ export default function AdminConsolePage() {
 
             <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-bold">Bulk Student CSV Import (Any Email · Regd No = Password)</p>
-                <label className="cursor-pointer rounded-lg border border-[var(--crr-primary)] px-3 py-1 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]">
-                  Upload .csv File
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      void file.text().then((txt) => setCsvRoster(txt));
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
+                <p className="flex items-center gap-1.5 text-sm font-bold">
+                  <GraduationCap className="h-4 w-4 text-[var(--crr-primary)]" /> Class-Wise Student Bulk Import
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={downloadSampleClassCsv}
+                    className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1 font-semibold text-[var(--crr-text-secondary)] hover:border-[var(--crr-primary)]"
+                  >
+                    Sample CSV
+                  </button>
+                  <label className="cursor-pointer rounded-lg border border-[var(--crr-primary)] px-3 py-1 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]">
+                    Upload .csv
+                    <input
+                      type="file"
+                      accept=".csv,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        void file.text().then((txt) => setCsvRoster(txt));
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <select value={csvProgramYear} onChange={(e) => setCsvProgramYear(e.target.value)} aria-label="Program Year" className="rounded-lg border border-[var(--crr-border)] p-1.5">
+                  <option value="I B.Tech">I B.Tech</option>
+                  <option value="II B.Tech">II B.Tech</option>
+                  <option value="III B.Tech">III B.Tech</option>
+                  <option value="IV B.Tech">IV B.Tech</option>
+                  <option value="M.Tech">M.Tech</option>
+                  <option value="MCA / MBA">MCA / MBA</option>
+                </select>
+                <select value={csvDefaultDept} onChange={(e) => setCsvDefaultDept(e.target.value)} aria-label="Class Branch" className="rounded-lg border border-[var(--crr-border)] p-1.5">
+                  {departments.map((d) => (
+                    <option key={d.code} value={d.code}>{d.code}</option>
+                  ))}
+                </select>
+                <select value={csvSectionLetter} onChange={(e) => setCsvSectionLetter(e.target.value)} aria-label="Class Section" className="rounded-lg border border-[var(--crr-border)] p-1.5">
+                  <option value="A">Section A</option>
+                  <option value="B">Section B</option>
+                  <option value="C">Section C</option>
+                  <option value="D">Section D</option>
+                </select>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input
+                  value={csvCustomClass}
+                  onChange={(e) => setCsvCustomClass(e.target.value)}
+                  placeholder={`Target Class: ${resolvedCsvClass}`}
+                  className="rounded-lg border border-[var(--crr-border)] p-1.5"
+                />
+                <select
+                  value={csvEnrollCourseId}
+                  onChange={(e) => setCsvEnrollCourseId(e.target.value)}
+                  aria-label="Enroll uploaded class into course"
+                  className="rounded-lg border border-[var(--crr-border)] p-1.5"
+                >
+                  <option value="">Optional: Direct Course Enroll...</option>
+                  {courses.filter((c) => c.status === "PUBLISHED").map((c) => (
+                    <option key={c.id} value={c.id}>{c.code}: {c.title}</option>
+                  ))}
+                </select>
               </div>
               <p className="text-[11px] text-[var(--crr-text-muted)]">
-                Columns: <code>regd number,name,mail id</code> (any email accepted; initial password = regd number)
+                Columns: <code>regd number,name,mail id</code> (or optional 4th column <code>class</code>). Password = regd number · Default class: <strong>{resolvedCsvClass}</strong>
               </p>
               <textarea value={csvRoster} onChange={(e) => setCsvRoster(e.target.value)} rows={3} className="w-full rounded-lg border border-[var(--crr-border)] p-2 font-mono text-[11px]" />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <select value={csvDefaultDept} onChange={(e) => setCsvDefaultDept(e.target.value)} aria-label="Fallback department" className="rounded-lg border border-[var(--crr-border)] p-1.5">
-                    {departments.map((d) => (
-                      <option key={d.code} value={d.code}>{d.code}</option>
-                    ))}
-                  </select>
-                  <label className="flex items-center gap-1.5 text-[11px]">
-                    <input type="checkbox" checked={csvAutoEnroll} onChange={(e) => setCsvAutoEnroll(e.target.checked)} />
-                    Auto-enroll dept courses
-                  </label>
-                </div>
+                <label className="flex items-center gap-1.5 text-[11px]">
+                  <input type="checkbox" checked={csvAutoEnroll} onChange={(e) => setCsvAutoEnroll(e.target.checked)} />
+                  Auto-enroll all published {csvDefaultDept} courses
+                </label>
                 <button type="button" onClick={() => void importCsvRoster()} className="rounded-lg bg-[var(--crr-secondary)] px-4 py-2 font-semibold text-white">
-                  Import CSV Students
+                  Import Class CSV
                 </button>
               </div>
             </div>
           </div>
 
-          {users.map((u) => {
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-3 text-xs">
+            <input
+              value={userSearchFilter}
+              onChange={(e) => setUserSearchFilter(e.target.value)}
+              placeholder="Filter users by name, regd no, email, or class..."
+              className="min-w-[200px] flex-1 rounded-lg border border-[var(--crr-border)] px-3 py-1.5"
+            />
+            <select value={userDeptFilter} onChange={(e) => setUserDeptFilter(e.target.value)} aria-label="Filter by department" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
+              <option value="ALL">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.code} value={d.code}>{d.code}</option>
+              ))}
+            </select>
+            <select value={userClassFilter} onChange={(e) => setUserClassFilter(e.target.value)} aria-label="Filter by class" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
+              <option value="ALL">All Classes ({userClasses.length})</option>
+              <option value="UNASSIGNED">Unassigned / Faculty</option>
+              {userClasses.map((cls) => (
+                <option key={cls} value={cls}>{cls}</option>
+              ))}
+            </select>
+            <span className="text-[11px] text-[var(--crr-text-muted)]">
+              Showing {filteredUsers.length} of {users.length}
+            </span>
+          </div>
+
+          {filteredUsers.map((u) => {
             const isEditing = editingUserId === u.id;
             return (
               <div key={u.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                   <div>
-                    <p className="text-sm font-bold">{u.fullName}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-bold">{u.fullName}</p>
+                      {u.classSection ? (
+                        <span className="rounded-full bg-[var(--crr-primary-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)]">
+                          {u.classSection}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="text-xs text-[var(--crr-text-muted)]">{u.email} · {u.rollOrEmpId} · {u.departmentCode}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -714,6 +879,18 @@ export default function AdminConsolePage() {
                             <option key={d.code} value={d.code}>{d.code}</option>
                           ))}
                         </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          Class / Section
+                        </label>
+                        <input
+                          type="text"
+                          value={editClassSection}
+                          onChange={(e) => setEditClassSection(e.target.value)}
+                          placeholder="e.g. III B.Tech CSE - A"
+                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        />
                       </div>
                       <div>
                         <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
@@ -847,6 +1024,12 @@ export default function AdminConsolePage() {
                 <option key={d.code} value={d.code}>{d.code}</option>
               ))}
             </select>
+            <select value={cohortClassSection} onChange={(e) => setCohortClassSection(e.target.value)} aria-label="Target Class or All" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
+              <option value="ALL">All Classes in Dept</option>
+              {userClasses.map((cls) => (
+                <option key={cls} value={cls}>{cls}</option>
+              ))}
+            </select>
             <select value={cohortCourseId} onChange={(e) => setCohortCourseId(e.target.value)} className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
               {courses.filter((c) => c.status === "PUBLISHED").map((c) => (
                 <option key={c.id} value={c.id}>{c.code}: {c.title}</option>
@@ -892,10 +1075,23 @@ export default function AdminConsolePage() {
               <Download className="h-3.5 w-3.5" /> Export CSV Report
             </a>
           </div>
-          <div className="space-y-2 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
-            <p><strong>CSE:</strong> 78% Avg Completion · 184 Certificates</p>
-            <p><strong>CSM &amp; CAD:</strong> 71% Avg Completion · 92 Certificates</p>
-            <p><strong>ECE &amp; EEE:</strong> 69% Avg Completion · 110 Certificates</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {reports.map((r) => (
+              <div key={r.departmentCode} className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[var(--crr-secondary)]">{r.departmentCode}</span>
+                  {r.nbaAccredited ? (
+                    <span className="rounded-full bg-[var(--crr-success-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crr-success)]">
+                      NBA Accredited
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 font-medium text-[var(--crr-text-secondary)]">{r.departmentName}</p>
+                <p className="mt-2 text-[var(--crr-text-muted)]">
+                  <strong>{r.publishedCourses}</strong> Published Course(s) · <strong>{r.totalEnrollments}</strong> Total Enrollments
+                </p>
+              </div>
+            ))}
           </div>
 
           <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
@@ -1014,6 +1210,37 @@ export default function AdminConsolePage() {
           <button type="button" onClick={() => void savePlatformSettings()} className="rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 font-semibold text-white">
             Save Platform Settings
           </button>
+        </div>
+      ) : null}
+
+      {activeNav === "notifications" ? (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold">Admin Alerts &amp; Pending Actions</h1>
+          {pendingCourses.length > 0 ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+              <p className="font-bold text-[var(--crr-primary)]">
+                {pendingCourses.length} course(s) awaiting moderation approval
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveNav("approvals")}
+                className="mt-2 rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
+              >
+                Open Course Approvals →
+              </button>
+            </div>
+          ) : null}
+          {auditRows.slice(0, 8).map((row) => (
+            <div key={row.requestId} className="rounded-xl border border-[var(--crr-border)] bg-white p-3.5 text-xs">
+              <div className="flex justify-between font-bold">
+                <span>{row.action}</span>
+                <span className="text-[var(--crr-text-muted)]">{row.timestamp}</span>
+              </div>
+              <p className="mt-1 text-[var(--crr-text-secondary)]">
+                {row.resource} {row.resourceId ? `(${row.resourceId})` : ""} · {row.outcome}
+              </p>
+            </div>
+          ))}
         </div>
       ) : null}
     </AppShell>
