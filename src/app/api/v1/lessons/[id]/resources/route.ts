@@ -6,6 +6,11 @@ import { getServerActor } from "@/lib/auth";
 import { canEditCourse, canViewCourseContent } from "@/lib/rbac";
 import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
 import { getCourseRecord, saveLessonResourceRecord } from "@/lib/repository";
+import {
+  isSafeUploadFile,
+  isTrustedVercelBlobUrl,
+  sanitizeDownloadFilename,
+} from "@/lib/security";
 import { recordAuditEvent } from "@/lib/audit";
 
 const inlineTextSchema = z.object({
@@ -42,16 +47,20 @@ export async function GET(
     return NextResponse.json({ error: "Lesson not found" }, { status: 404 });
   }
 
-  if (lesson.resourceBlobUrl && process.env.BLOB_READ_WRITE_TOKEN) {
+  if (lesson.resourceBlobUrl && process.env.BLOB_READ_WRITE_TOKEN && isTrustedVercelBlobUrl(lesson.resourceBlobUrl)) {
     try {
       const privateResult = await getBlob(lesson.resourceBlobUrl, { access: "private" });
       if (privateResult && privateResult.statusCode === 200) {
-        const downloadName = lesson.resourceName || `${course.code}_${lesson.id}_Notes.txt`;
+        const downloadName = sanitizeDownloadFilename(
+          lesson.resourceName || `${course.code}_${lesson.id}_Notes.txt`,
+        );
         return new NextResponse(privateResult.stream, {
           status: 200,
           headers: {
             "Content-Type": privateResult.blob.contentType || lesson.resourceMimeType || "text/plain; charset=utf-8",
-            "Content-Disposition": `attachment; filename="${downloadName.replace(/"/g, "")}"`,
+            "Content-Disposition": `attachment; filename="${downloadName}"`,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
             "Cache-Control": "private, no-store",
           },
         });
@@ -74,11 +83,15 @@ export async function GET(
       "- Complete related quizzes and lab exercises for full mastery.",
     ].join("\n");
 
-  const fileName = (lesson.resourceName || `${course.code}_${lesson.id}_Notes.txt`).replace(/"/g, "");
+  const fileNameSafe = sanitizeDownloadFilename(
+    lesson.resourceName || `${course.code}_${lesson.id}_Notes.txt`,
+  );
   return new NextResponse(content, {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Content-Disposition": `attachment; filename="${fileName}"`,
+      "Content-Disposition": `attachment; filename="${fileNameSafe}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "sandbox",
     },
   });
 }
@@ -109,8 +122,11 @@ export async function POST(
     if (file.size > 25 * 1024 * 1024) {
       return NextResponse.json({ error: "File exceeds 25 MB limit", requestId }, { status: 400 });
     }
-    fileName = file.name || fileName;
+    fileName = sanitizeDownloadFilename(file.name || fileName);
     mimeType = file.type || (fileName.endsWith(".pdf") ? "application/pdf" : "text/plain; charset=utf-8");
+    if (!isSafeUploadFile(fileName, mimeType)) {
+      return NextResponse.json({ error: "Blocked unsafe file type", requestId }, { status: 400 });
+    }
     sizeBytes = file.size;
     fileBytes = new Uint8Array(await file.arrayBuffer());
     const looksText =
@@ -127,7 +143,10 @@ export async function POST(
     }
     courseId = parsed.data.courseId;
     textContent = parsed.data.textContent;
-    fileName = parsed.data.resourceName;
+    fileName = sanitizeDownloadFilename(parsed.data.resourceName);
+    if (!isSafeUploadFile(fileName, mimeType)) {
+      return NextResponse.json({ error: "Blocked unsafe file type", requestId }, { status: 400 });
+    }
     sizeBytes = Buffer.byteLength(textContent, "utf8");
     fileBytes = new TextEncoder().encode(textContent);
   }

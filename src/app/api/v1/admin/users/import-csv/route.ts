@@ -98,6 +98,38 @@ export async function POST(req: Request) {
         u.rollOrEmpId.toUpperCase() === regdNumber.toUpperCase(),
     );
 
+    if (existing && existing.role !== "STUDENT") {
+      errors.push({
+        line: i + 1,
+        raw,
+        reason: `Cannot overwrite privileged ${existing.role} account (${email}) via student CSV import`,
+      });
+      continue;
+    }
+
+    let dbProtectedAccount = false;
+    if (isDatabaseConfigured()) {
+      try {
+        const existingDb = await getPrisma().user.findUnique({
+          where: { email },
+          include: { roles: true },
+        });
+        if (existingDb && existingDb.roles.some((r) => r.role !== "STUDENT")) {
+          dbProtectedAccount = true;
+        }
+      } catch {
+        // Fallback when DB tables are unavailable
+      }
+    }
+    if (dbProtectedAccount) {
+      errors.push({
+        line: i + 1,
+        raw,
+        reason: `Cannot overwrite privileged account (${email}) via student CSV import`,
+      });
+      continue;
+    }
+
     let userId: string;
     if (existing) {
       existing.fullName = name;

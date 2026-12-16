@@ -9,6 +9,8 @@ import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
+import { revokeSessionAsync } from "@/lib/session";
+import { isStrongPassword } from "@/lib/security";
 
 const createUserSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -20,8 +22,8 @@ const createUserSchema = z.object({
   password: z
     .string()
     .transform((v) => v.trim())
-    .refine((v) => v.length === 0 || (v.length >= 6 && v.length <= 128), {
-      message: "Password must be 6-128 characters when provided",
+    .refine((v) => v.length === 0 || isStrongPassword(v), {
+      message: "Password must be 8-128 chars with letters and numbers/symbols when provided",
     })
     .optional(),
 });
@@ -96,7 +98,10 @@ export async function POST(req: Request) {
 
   await ensureFallbackStateLoaded(true);
 
-  const initialPassword = parsed.data.password && parsed.data.password.length >= 6 ? parsed.data.password : "CrrTemp@2026";
+  const initialPassword =
+    parsed.data.password && isStrongPassword(parsed.data.password)
+      ? parsed.data.password
+      : "CrrTemp@2026";
   const tempHash = hashPassword(initialPassword);
   const normalizedEmail = parsed.data.email.toLowerCase();
 
@@ -240,6 +245,15 @@ export async function PATCH(req: Request) {
         return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
       }
     } else {
+      if (
+        !hasAnyRole(actor, ["SUPER_ADMIN"]) &&
+        existingDb.roles.some((r) => r.role === "SUPER_ADMIN")
+      ) {
+        return NextResponse.json(
+          { error: "Only SUPER_ADMIN may modify a SUPER_ADMIN account", requestId },
+          { status: 403 },
+        );
+      }
       if (normalizedEmail && normalizedEmail !== existingDb.email.toLowerCase()) {
         const emailOwner = await prisma.user.findUnique({
           where: { email: normalizedEmail },
@@ -288,6 +302,14 @@ export async function PATCH(req: Request) {
         if (nextPasswordHash !== undefined) cached.passwordHash = nextPasswordHash;
         if (role !== undefined) cached.role = effectiveRole as typeof cached.role;
         if (departmentCode !== undefined) cached.departmentCode = effectiveDeptCode;
+        if (
+          (role !== undefined || normalizedEmail !== undefined || nextPasswordHash !== undefined) &&
+          cached.activeSessionIds.length > 0
+        ) {
+          const sids = [...cached.activeSessionIds];
+          cached.activeSessionIds = [];
+          await Promise.all(sids.map((sid) => revokeSessionAsync(sid)));
+        }
       }
 
       recordAuditEvent({
@@ -325,6 +347,12 @@ export async function PATCH(req: Request) {
   if (!target) {
     return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
   }
+  if (target.role === "SUPER_ADMIN" && !hasAnyRole(actor, ["SUPER_ADMIN"])) {
+    return NextResponse.json(
+      { error: "Only SUPER_ADMIN may modify a SUPER_ADMIN account", requestId },
+      { status: 403 },
+    );
+  }
   if (
     normalizedEmail &&
     lmsStore.users.some((u) => u.id !== target.id && u.email.toLowerCase() === normalizedEmail)
@@ -342,6 +370,14 @@ export async function PATCH(req: Request) {
     if (target.classSection) registerClassSection(target.classSection);
   }
   if (nextPasswordHash !== undefined) target.passwordHash = nextPasswordHash;
+  if (
+    (role !== undefined || normalizedEmail !== undefined || nextPasswordHash !== undefined) &&
+    target.activeSessionIds.length > 0
+  ) {
+    const sids = [...target.activeSessionIds];
+    target.activeSessionIds = [];
+    await Promise.all(sids.map((sid) => revokeSessionAsync(sid)));
+  }
   await saveFallbackState();
 
   recordAuditEvent({
@@ -400,7 +436,27 @@ export async function DELETE(req: Request) {
 
   if (isDatabaseConfigured()) {
     try {
+      const existingDb = await getPrisma().user.findUnique({
+        where: { id: userId },
+        include: { roles: true },
+      });
+      if (!existingDb) {
+        return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
+      }
+      if (
+        !hasAnyRole(actor, ["SUPER_ADMIN"]) &&
+        existingDb.roles.some((r) => r.role === "SUPER_ADMIN")
+      ) {
+        return NextResponse.json(
+          { error: "Only SUPER_ADMIN may delete a SUPER_ADMIN account", requestId },
+          { status: 403 },
+        );
+      }
       const deletedDb = await getPrisma().user.delete({ where: { id: userId } });
+      const cached = lmsStore.users.find((u) => u.id === deletedDb.id);
+      if (cached?.activeSessionIds.length) {
+        await Promise.all(cached.activeSessionIds.map((sid) => revokeSessionAsync(sid)));
+      }
       lmsStore.users = lmsStore.users.filter((u) => u.id !== deletedDb.id);
       lmsStore.enrollments.delete(deletedDb.id);
       recordAuditEvent({
@@ -421,7 +477,17 @@ export async function DELETE(req: Request) {
   if (idx < 0) {
     return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
   }
+  const targetUser = lmsStore.users[idx];
+  if (targetUser?.role === "SUPER_ADMIN" && !hasAnyRole(actor, ["SUPER_ADMIN"])) {
+    return NextResponse.json(
+      { error: "Only SUPER_ADMIN may delete a SUPER_ADMIN account", requestId },
+      { status: 403 },
+    );
+  }
   const [removed] = lmsStore.users.splice(idx, 1);
+  if (removed?.activeSessionIds.length) {
+    await Promise.all(removed.activeSessionIds.map((sid) => revokeSessionAsync(sid)));
+  }
   lmsStore.enrollments.delete(userId);
   await saveFallbackState();
 

@@ -68,6 +68,7 @@ async function buildActorForUser(userId: string, overrideRole?: Role): Promise<A
         include: { roles: true, department: true, enrollments: true },
       });
       if (dbUser) {
+        if (!dbUser.isActive) return null;
         const primaryRole = (dbUser.roles[0]?.role ?? "STUDENT") as Role;
         const freshUser = {
           id: dbUser.id,
@@ -77,6 +78,7 @@ async function buildActorForUser(userId: string, overrideRole?: Role): Promise<A
           role: primaryRole,
           departmentCode: dbUser.department?.code ?? "CSE",
           mfaEnabled: dbUser.mfaEnabled,
+          isActive: dbUser.isActive,
           passwordHash: dbUser.passwordHash ?? "",
           activeSessionIds: [] as string[],
           emailDigestEnabled: true,
@@ -99,7 +101,7 @@ async function buildActorForUser(userId: string, overrideRole?: Role): Promise<A
 
   const user = lmsStore.users.find((u) => u.id === userId);
   const enrolled = getUserEnrolledCourseIds(userId);
-  if (!user) return null;
+  if (!user || user.isActive === false) return null;
   return mapUserToActor(user, enrolled, overrideRole);
 }
 

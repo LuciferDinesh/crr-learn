@@ -91,6 +91,7 @@ export interface ManagedUserRecord {
   departmentCode: string;
   classSection?: string;
   mfaEnabled: boolean;
+  isActive?: boolean;
   passwordHash: string;
   activeSessionIds: string[];
   emailDigestEnabled: boolean;

@@ -11,8 +11,29 @@ export interface SessionPayload {
 
 const revokedSessionIds = new Set<string>();
 
+const globalSecretHolder = globalThis as unknown as {
+  __crrEphemeralAuthSecret?: string;
+};
+
 function getAuthSecret(): string {
-  return process.env.AUTH_SECRET || "crr-learn-dev-auth-secret-change-in-prod";
+  if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
+    return process.env.AUTH_SECRET;
+  }
+  if (process.env.NODE_ENV === "production") {
+    // Derive an instance-consistent cryptographic secret from private Blob credentials if AUTH_SECRET wasn't explicitly set,
+    // or generate a CSPRNG secret so public repository placeholders are NEVER accepted in production.
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      return crypto
+        .createHmac("sha256", process.env.BLOB_READ_WRITE_TOKEN)
+        .update("crr-learn-auth-session-key-v1")
+        .digest("hex");
+    }
+    if (!globalSecretHolder.__crrEphemeralAuthSecret) {
+      globalSecretHolder.__crrEphemeralAuthSecret = crypto.randomBytes(32).toString("hex");
+    }
+    return globalSecretHolder.__crrEphemeralAuthSecret;
+  }
+  return "crr-learn-dev-auth-secret-local-only";
 }
 
 export function signSessionToken(userId: string, role: Role, ttlSeconds = 86400): {

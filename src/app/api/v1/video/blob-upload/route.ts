@@ -3,6 +3,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { getServerActor } from "@/lib/auth";
 import { canEditCourse } from "@/lib/rbac";
 import { getCourseRecord, persistNativeVideoReady } from "@/lib/repository";
+import { isTrustedVercelBlobUrl, sanitizeAssetId } from "@/lib/security";
 
 export const runtime = "nodejs";
 
@@ -89,6 +90,13 @@ export async function PUT(req: Request) {
   if (!body?.courseId || !body?.lessonId || !body?.blobUrl) {
     return NextResponse.json({ error: "Missing blob completion payload" }, { status: 400 });
   }
+  if (!isTrustedVercelBlobUrl(body.blobUrl)) {
+    return NextResponse.json({ error: "Untrusted Blob storage origin" }, { status: 400 });
+  }
+  const safeAssetId = body.assetId ? sanitizeAssetId(body.assetId) : sanitizeAssetId(`vid_${body.lessonId}`);
+  if (!safeAssetId) {
+    return NextResponse.json({ error: "Invalid assetId format" }, { status: 400 });
+  }
 
   const course = await getCourseRecord(body.courseId);
   if (
@@ -103,9 +111,8 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const assetId = body.assetId ?? `vid_${body.lessonId}`;
   await persistNativeVideoReady({
-    assetId,
+    assetId: safeAssetId,
     lessonId: body.lessonId,
     courseId: body.courseId,
     fileName: body.fileName || "lecture.mp4",
@@ -115,5 +122,5 @@ export async function PUT(req: Request) {
     pathname: body.pathname,
   });
 
-  return NextResponse.json({ ok: true, assetId, status: "READY" });
+  return NextResponse.json({ ok: true, assetId: safeAssetId, status: "READY" });
 }

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerActor } from "@/lib/auth";
+import { canViewCourseContent } from "@/lib/rbac";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
@@ -97,6 +98,18 @@ export async function POST(
   }
 
   await ensureFallbackStateLoaded(true);
+  const matchingCourse = lmsStore.courses.find((c) => c.lessons.some((l) => l.id === lessonId));
+  if (
+    matchingCourse &&
+    !canViewCourseContent(actor, {
+      courseId: matchingCourse.id,
+      departmentCode: matchingCourse.departmentCode,
+      status: matchingCourse.status,
+      instructorIds: [matchingCourse.instructorId],
+    })
+  ) {
+    return NextResponse.json({ error: "Forbidden: not enrolled in this course" }, { status: 403 });
+  }
   const note = {
     id: `note_${crypto.randomBytes(4).toString("hex")}`,
     userId: actor.userId,

@@ -13,12 +13,33 @@ export interface SignedUploadTokenPayload {
   exp: number;
 }
 
+const globalVideoSecretHolder = globalThis as unknown as {
+  __crrEphemeralVideoSecret?: string;
+};
+
 export function getVideoSigningSecret(): string {
-  return (
-    process.env.VIDEO_SIGNING_PRIVATE_KEY ||
-    process.env.AUTH_SECRET ||
-    "crr-native-video-dev-signing-secret"
-  );
+  if (process.env.VIDEO_SIGNING_PRIVATE_KEY && process.env.VIDEO_SIGNING_PRIVATE_KEY.length >= 16) {
+    return process.env.VIDEO_SIGNING_PRIVATE_KEY;
+  }
+  if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
+    return crypto
+      .createHmac("sha256", process.env.AUTH_SECRET)
+      .update("crr-native-video-signing-v1")
+      .digest("hex");
+  }
+  if (process.env.NODE_ENV === "production") {
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      return crypto
+        .createHmac("sha256", process.env.BLOB_READ_WRITE_TOKEN)
+        .update("crr-native-video-signing-v1")
+        .digest("hex");
+    }
+    if (!globalVideoSecretHolder.__crrEphemeralVideoSecret) {
+      globalVideoSecretHolder.__crrEphemeralVideoSecret = crypto.randomBytes(32).toString("hex");
+    }
+    return globalVideoSecretHolder.__crrEphemeralVideoSecret;
+  }
+  return "crr-native-video-dev-signing-secret-local-only";
 }
 
 /**

@@ -5,15 +5,16 @@ import { lmsStore } from "@/lib/lms-service";
 import { verifyPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
-import { signSessionToken } from "@/lib/session";
+import { revokeSessionAsync, signSessionToken } from "@/lib/session";
 import { loginSchema } from "@/lib/validation";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
+import { getClientIp } from "@/lib/security";
 import { recordAuditEvent } from "@/lib/audit";
 
 export async function POST(req: Request) {
   const requestId = crypto.randomUUID();
-  const ip = req.headers.get("x-forwarded-for") ?? "local";
-  const rl = await checkRateLimitAsync(`login:${ip}`, 20, 60_000);
+  const ip = getClientIp(req);
+  const rl = await checkRateLimitAsync(`login:ip:${ip}`, 20, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many login attempts", requestId },
@@ -30,6 +31,23 @@ export async function POST(req: Request) {
     );
   }
 
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  const acctRl = await checkRateLimitAsync(`login:acct:${normalizedEmail}`, 8, 60_000);
+  if (!acctRl.allowed) {
+    recordAuditEvent({
+      actorId: null,
+      action: "AUTH_LOCKOUT",
+      resource: "Session",
+      outcome: "DENIED",
+      requestId,
+      safeMeta: { email: normalizedEmail },
+    });
+    return NextResponse.json(
+      { error: "Too many login attempts for this account. Please wait and try again.", requestId },
+      { status: 429, headers: { "Retry-After": String(acctRl.retryAfterSeconds) } },
+    );
+  }
+
   await ensureFallbackStateLoaded(true);
 
   let user: (typeof lmsStore.users)[number] | undefined;
@@ -37,10 +55,13 @@ export async function POST(req: Request) {
   if (isDatabaseConfigured()) {
     try {
       const dbUser = await getPrisma().user.findUnique({
-        where: { email: parsed.data.email.toLowerCase() },
+        where: { email: normalizedEmail },
         include: { roles: true, department: true },
       });
       if (dbUser?.passwordHash) {
+        if (!dbUser.isActive) {
+          return NextResponse.json({ error: "Account is deactivated", requestId }, { status: 403 });
+        }
         const primaryRole = dbUser.roles[0]?.role ?? "STUDENT";
         const hydrated = {
           id: dbUser.id,
@@ -50,6 +71,7 @@ export async function POST(req: Request) {
           role: primaryRole,
           departmentCode: dbUser.department?.code ?? "CSE",
           mfaEnabled: dbUser.mfaEnabled,
+          isActive: dbUser.isActive,
           passwordHash: dbUser.passwordHash,
           activeSessionIds: [] as string[],
           emailDigestEnabled: true,
@@ -69,9 +91,11 @@ export async function POST(req: Request) {
   }
 
   if (!user) {
-    user = lmsStore.users.find(
-      (u) => u.email.toLowerCase() === parsed.data.email.toLowerCase(),
-    );
+    user = lmsStore.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  }
+
+  if (user && user.isActive === false) {
+    return NextResponse.json({ error: "Account is deactivated", requestId }, { status: 403 });
   }
 
   if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
@@ -81,13 +105,17 @@ export async function POST(req: Request) {
       resource: "Session",
       outcome: "DENIED",
       requestId,
-      safeMeta: { email: parsed.data.email },
+      safeMeta: { email: normalizedEmail },
     });
     return NextResponse.json({ error: "Invalid credentials", requestId }, { status: 401 });
   }
 
   const signed = signSessionToken(user.id, user.role);
   user.activeSessionIds.push(signed.sid);
+  while (user.activeSessionIds.length > 20) {
+    const oldest = user.activeSessionIds.shift();
+    if (oldest) await revokeSessionAsync(oldest);
+  }
   await saveFallbackState();
 
   recordAuditEvent({
@@ -114,6 +142,7 @@ export async function POST(req: Request) {
   res.cookies.set(AUTH_SESSION_COOKIE, signed.token, {
     httpOnly: true,
     sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 86400,
   });

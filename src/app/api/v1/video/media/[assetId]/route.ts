@@ -7,8 +7,16 @@ import { get as getBlob, put as putBlob } from "@vercel/blob";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
-import { persistNativeVideoReady } from "@/lib/repository";
+import { getCourseRecord, persistNativeVideoReady } from "@/lib/repository";
 import { getServerActor } from "@/lib/auth";
+import { canViewCourseContent } from "@/lib/rbac";
+import {
+  isSafeUploadFile,
+  isTrustedVercelBlobUrl,
+  resolveContainedPath,
+  sanitizeAssetId,
+  sanitizeDownloadFilename,
+} from "@/lib/security";
 import {
   getVideoSigningSecret,
   verifyPlaybackToken,
@@ -26,7 +34,11 @@ export async function PUT(
   context: { params: Promise<{ assetId: string }> },
 ) {
   const requestId = crypto.randomUUID();
-  const { assetId } = await context.params;
+  const { assetId: rawAssetId } = await context.params;
+  const assetId = sanitizeAssetId(rawAssetId);
+  if (!assetId) {
+    return NextResponse.json({ error: "Invalid asset identifier", requestId }, { status: 400 });
+  }
   const { searchParams } = new URL(req.url);
   const uploadToken = searchParams.get("uploadToken") ?? "";
   const verified = verifyUploadToken(assetId, uploadToken, getVideoSigningSecret());
@@ -57,6 +69,10 @@ export async function PUT(
   if (bytes.byteLength === 0) {
     return NextResponse.json({ error: "Empty video payload", requestId }, { status: 400 });
   }
+  fileName = sanitizeDownloadFilename(fileName, `${assetId}.mp4`);
+  if (!isSafeUploadFile(fileName, mimeType)) {
+    return NextResponse.json({ error: "Unsafe video file type", requestId }, { status: 400 });
+  }
   if (!ALLOWED_VIDEO_TYPES.has(mimeType)) {
     mimeType = "video/mp4";
   }
@@ -64,7 +80,7 @@ export async function PUT(
   let blobUrl: string | undefined;
   let pathname: string | undefined;
   if (process.env.BLOB_READ_WRITE_TOKEN) {
-    const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const safeName = sanitizeDownloadFilename(fileName, `${assetId}.mp4`).replace(/\s+/g, "_");
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     const uploaded = await putBlob(`crr-videos/${assetId}-${safeName}`, new Blob([copy], { type: mimeType }), {
@@ -81,7 +97,11 @@ export async function PUT(
     try {
       const dir = path.join(os.tmpdir(), "crr-videos");
       await fs.mkdir(dir, { recursive: true });
-      diskPath = path.join(dir, `${assetId}.bin`);
+      const safePath = resolveContainedPath(dir, `${assetId}.bin`);
+      if (!safePath) {
+        return NextResponse.json({ error: "Invalid asset storage path", requestId }, { status: 400 });
+      }
+      diskPath = safePath;
       await fs.writeFile(diskPath, bytes);
     } catch {
       diskPath = undefined;
@@ -131,11 +151,41 @@ export async function GET(
   req: Request,
   context: { params: Promise<{ assetId: string }> },
 ) {
-  const { assetId } = await context.params;
+  const { assetId: rawAssetId } = await context.params;
+  const assetId = sanitizeAssetId(rawAssetId);
+  if (!assetId) {
+    return NextResponse.json({ error: "Invalid asset identifier" }, { status: 400 });
+  }
   const { searchParams } = new URL(req.url);
   const token = searchParams.get("token") ?? "";
   const uid = searchParams.get("uid") ?? "";
   const track = searchParams.get("track");
+
+  await ensureFallbackStateLoaded(true);
+
+  let media = lmsStore.nativeMedia.get(assetId);
+  if (!media && isDatabaseConfigured()) {
+    try {
+      const dbAsset = await getPrisma().videoAsset.findFirst({
+        where: { OR: [{ providerAssetId: assetId }, { lessonId: assetId }, { playbackId: assetId }] },
+        include: { lesson: { include: { section: true } } },
+      });
+      if (dbAsset?.blobUrl) {
+        media = {
+          assetId,
+          lessonId: dbAsset.lessonId,
+          courseId: dbAsset.lesson.section.courseId,
+          fileName: dbAsset.playbackId ?? `${assetId}.mp4`,
+          mimeType: "video/mp4",
+          sizeBytes: 0,
+          blobUrl: dbAsset.blobUrl,
+          uploadedAt: dbAsset.updatedAt.toISOString(),
+        };
+      }
+    } catch {
+      // Fallback to in-memory store
+    }
+  }
 
   let authorized = false;
   if (token && uid) {
@@ -143,7 +193,26 @@ export async function GET(
   }
   if (!authorized) {
     const actor = await getServerActor();
-    authorized = Boolean(actor.userId);
+    if (actor.userId) {
+      const targetCourseId =
+        media?.courseId ||
+        lmsStore.courses.find((c) => c.lessons.some((l) => l.id === (media?.lessonId ?? assetId)))?.id;
+      const targetLessonId = media?.lessonId ?? assetId;
+      if (targetCourseId) {
+        const course = await getCourseRecord(targetCourseId);
+        const lesson = course?.lessons.find((l) => l.id === targetLessonId);
+        if (course) {
+          authorized =
+            Boolean(lesson?.isPreview) ||
+            canViewCourseContent(actor, {
+              courseId: course.id,
+              departmentCode: course.departmentCode,
+              status: course.status,
+              instructorIds: [course.instructorId],
+            });
+        }
+      }
+    }
   }
   if (!authorized) {
     return NextResponse.json({ error: "Invalid or expired playback token" }, { status: 403 });
@@ -164,34 +233,10 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": "text/vtt; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",
       },
     });
-  }
-
-  await ensureFallbackStateLoaded(true);
-
-  let media = lmsStore.nativeMedia.get(assetId);
-  if (!media && isDatabaseConfigured()) {
-    try {
-      const dbAsset = await getPrisma().videoAsset.findFirst({
-        where: { OR: [{ providerAssetId: assetId }, { lessonId: assetId }, { playbackId: assetId }] },
-      });
-      if (dbAsset?.blobUrl) {
-        media = {
-          assetId,
-          lessonId: dbAsset.lessonId,
-          courseId: "",
-          fileName: dbAsset.playbackId ?? `${assetId}.mp4`,
-          mimeType: "video/mp4",
-          sizeBytes: 0,
-          blobUrl: dbAsset.blobUrl,
-          uploadedAt: dbAsset.updatedAt.toISOString(),
-        };
-      }
-    } catch {
-      // Fallback to in-memory store
-    }
   }
 
   if (!media) {
@@ -201,6 +246,9 @@ export async function GET(
   const rangeHeader = req.headers.get("range");
 
   if (media.blobUrl && process.env.BLOB_READ_WRITE_TOKEN) {
+    if (!isTrustedVercelBlobUrl(media.blobUrl)) {
+      return NextResponse.json({ error: "Blocked untrusted media URL" }, { status: 403 });
+    }
     const privateResult = await getBlob(media.blobUrl, {
       access: "private",
       ...(rangeHeader ? { headers: { Range: rangeHeader } } : {}),

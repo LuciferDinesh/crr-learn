@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { lmsStore } from "./lms-service";
+import { isStrongPassword } from "./security";
 
 const DEFAULT_DEPT_CODES = [
   "CSE",
@@ -129,7 +130,12 @@ export const adminUserUpdateSchema = z
     role: z.enum(["STUDENT", "TEACHER", "COORDINATOR", "COLLEGE_ADMIN"]).optional(),
     departmentCode: deptCodeEnum.optional(),
     classSection: z.string().trim().max(60).optional(),
-    newPassword: z.string().min(6).max(128).optional(),
+    newPassword: z
+      .string()
+      .min(8, "Password must be at least 8 characters")
+      .max(128)
+      .refine(isStrongPassword, "Password must include letters and at least one number or symbol")
+      .optional(),
   })
   .refine(
     (val) =>

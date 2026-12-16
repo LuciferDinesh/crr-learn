@@ -52,11 +52,30 @@ export async function GET(req: Request) {
       where: courseId ? { quiz: { lesson: { section: { courseId } } } } : undefined,
       include: {
         options: true,
-        quiz: { include: { lesson: { include: { section: true } } } },
+        quiz: {
+          include: {
+            lesson: {
+              include: {
+                section: {
+                  include: { course: { include: { department: true, instructors: true } } },
+                },
+              },
+            },
+          },
+        },
       },
     });
+    const scopedRows = rows.filter((q) => {
+      const c = q.quiz.lesson.section.course;
+      return canEditCourse(actor, {
+        courseId: c.id,
+        departmentCode: c.department.code,
+        status: c.status,
+        instructorIds: c.instructors.map((i) => i.userId),
+      });
+    });
     return NextResponse.json({
-      items: rows.map((q) => ({
+      items: scopedRows.map((q) => ({
         id: q.id,
         courseId: q.quiz.lesson.section.courseId,
         prompt: q.prompt,
@@ -71,7 +90,17 @@ export async function GET(req: Request) {
   }
 
   await ensureFallbackStateLoaded();
-  const items = lmsStore.questionBank.filter((q) => !courseId || q.courseId === courseId);
+  const items = lmsStore.questionBank.filter((q) => {
+    if (courseId && q.courseId !== courseId) return false;
+    const crs = lmsStore.courses.find((c) => c.id === q.courseId);
+    if (!crs) return false;
+    return canEditCourse(actor, {
+      courseId: crs.id,
+      departmentCode: crs.departmentCode,
+      status: crs.status,
+      instructorIds: [crs.instructorId],
+    });
+  });
   return NextResponse.json({ items });
 }
 

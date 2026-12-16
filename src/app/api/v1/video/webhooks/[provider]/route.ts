@@ -15,7 +15,16 @@ export async function POST(
   const { provider } = await context.params;
   const rawBody = await req.text();
   const sig = req.headers.get("x-crr-webhook-signature") ?? "";
-  const secret = process.env.VIDEO_WEBHOOK_SECRET || "dev-webhook-secret-placeholder";
+  const secret =
+    process.env.VIDEO_WEBHOOK_SECRET ||
+    (process.env.NODE_ENV === "production" ? "" : "dev-webhook-secret-placeholder");
+
+  if (!secret) {
+    return NextResponse.json(
+      { error: "Video webhook secret is not configured on server", requestId },
+      { status: 503 },
+    );
+  }
 
   if (!verifyWebhookSignature(rawBody, sig, secret)) {
     recordAuditEvent({

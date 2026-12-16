@@ -8,6 +8,7 @@ import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { getCourseRecord } from "@/lib/repository";
 import { recordAuditEvent } from "@/lib/audit";
 import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
+import { isSafeUploadFile, sanitizeDownloadFilename } from "@/lib/security";
 
 export async function POST(
   req: Request,
@@ -26,6 +27,14 @@ export async function POST(
     );
   }
 
+  if (!isSafeUploadFile(parsed.data.fileName)) {
+    return NextResponse.json(
+      { error: "Blocked unsafe submission file extension", requestId },
+      { status: 400 },
+    );
+  }
+  const safeFileName = sanitizeDownloadFilename(parsed.data.fileName, "submission.pdf");
+
   const course = await getCourseRecord(parsed.data.courseId);
   if (
     !course ||
@@ -41,8 +50,11 @@ export async function POST(
 
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
-    const asg = await prisma.assignment.findUnique({ where: { id: assignmentId } });
-    if (!asg) {
+    const asg = await prisma.assignment.findUnique({
+      where: { id: assignmentId },
+      include: { lesson: { include: { section: true } } },
+    });
+    if (!asg || asg.lesson.section.courseId !== course.id) {
       return NextResponse.json({ error: "Assignment not found", requestId }, { status: 404 });
     }
     const existingCount = await prisma.submission.count({
@@ -54,7 +66,7 @@ export async function POST(
         assignmentId,
         userId: actor.userId,
         receiptCode,
-        objectKey: `submissions/${course.id}/${actor.userId}/${parsed.data.fileName}`,
+        objectKey: `submissions/${course.id}/${actor.userId}/${safeFileName}`,
         version: existingCount + 1,
         status: "SUBMITTED",
       },
@@ -80,7 +92,7 @@ export async function POST(
           userId: actor.userId,
           studentName: created.user.fullName,
           rollNo: created.user.rollOrEmpId ?? "CRRE",
-          fileName: parsed.data.fileName,
+          fileName: safeFileName,
           receiptCode: created.receiptCode,
           version: created.version,
           status: created.status,
@@ -93,12 +105,17 @@ export async function POST(
   }
 
   await ensureFallbackStateLoaded(true);
+  const assignmentMeta = lmsStore.assignments.find(
+    (a) => a.id === assignmentId && a.courseId === course.id,
+  );
+  if (!assignmentMeta) {
+    return NextResponse.json({ error: "Assignment not found", requestId }, { status: 404 });
+  }
   const existingVersions = lmsStore.submissions.filter(
     (s) => s.assignmentId === assignmentId && s.userId === actor.userId,
   );
   const nextVersion = existingVersions.length + 1;
   const studentUser = lmsStore.users.find((u) => u.id === actor.userId);
-  const assignmentMeta = lmsStore.assignments.find((a) => a.id === assignmentId);
   const rollFromName = /\(([^)]+)\)\s*$/.exec(actor.fullName)?.[1]?.trim();
   const submission = {
     id: `sub_${crypto.randomBytes(4).toString("hex")}`,
@@ -107,11 +124,11 @@ export async function POST(
     userId: actor.userId,
     studentName: actor.fullName,
     rollNo: studentUser?.rollOrEmpId ?? actor.rollOrEmpId ?? rollFromName ?? "CRRE",
-    fileName: parsed.data.fileName,
+    fileName: safeFileName,
     receiptCode: `ASG-2026-${crypto.randomInt(1000, 9999)}`,
     version: nextVersion,
     status: "SUBMITTED" as const,
-    maxMarks: assignmentMeta?.maxMarks ?? 25,
+    maxMarks: assignmentMeta.maxMarks,
     submittedAt: new Date().toISOString(),
   };
 

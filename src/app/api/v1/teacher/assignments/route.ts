@@ -16,10 +16,27 @@ export async function GET() {
 
   if (isDatabaseConfigured()) {
     const rows = await getPrisma().assignment.findMany({
-      include: { lesson: { include: { section: true } } },
+      include: {
+        lesson: {
+          include: {
+            section: {
+              include: { course: { include: { department: true, instructors: true } } },
+            },
+          },
+        },
+      },
+    });
+    const scopedRows = rows.filter((a) => {
+      const c = a.lesson.section.course;
+      return canEditCourse(actor, {
+        courseId: c.id,
+        departmentCode: c.department.code,
+        status: c.status,
+        instructorIds: c.instructors.map((i) => i.userId),
+      });
     });
     return NextResponse.json({
-      items: rows.map((a) => ({
+      items: scopedRows.map((a) => ({
         id: a.id,
         courseId: a.lesson.section.courseId,
         title: a.title,
@@ -34,7 +51,17 @@ export async function GET() {
   }
 
   await ensureFallbackStateLoaded();
-  return NextResponse.json({ items: lmsStore.assignments });
+  const items = lmsStore.assignments.filter((a) => {
+    const crs = lmsStore.courses.find((c) => c.id === a.courseId);
+    if (!crs) return false;
+    return canEditCourse(actor, {
+      courseId: crs.id,
+      departmentCode: crs.departmentCode,
+      status: crs.status,
+      instructorIds: [crs.instructorId],
+    });
+  });
+  return NextResponse.json({ items });
 }
 
 export async function POST(req: Request) {
