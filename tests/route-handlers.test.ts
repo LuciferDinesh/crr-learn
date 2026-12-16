@@ -30,6 +30,20 @@ import { GET as getAdminUsers, POST as postAdminUser, PATCH as patchAdminUser } 
 import { POST as postLogin } from "@/app/api/v1/auth/login/route";
 import { GET as getCatalog } from "@/app/api/v1/catalog/courses/route";
 import { GET as getReports } from "@/app/api/v1/reports/route";
+import {
+  POST as postTeacherCourse,
+  PATCH as patchTeacherCourse,
+  DELETE as deleteTeacherCourse,
+} from "@/app/api/v1/teacher/courses/route";
+import {
+  POST as postSectionLesson,
+  PATCH as patchSectionLesson,
+  DELETE as deleteSectionLesson,
+} from "@/app/api/v1/courses/[id]/sections/route";
+import {
+  GET as getLessonResource,
+  POST as postLessonResource,
+} from "@/app/api/v1/lessons/[id]/resources/route";
 
 describe("Route Handler Integration & Security Suite", () => {
   beforeEach(() => {
@@ -279,5 +293,120 @@ describe("Route Handler Integration & Security Suite", () => {
       }),
     );
     expect(dupEmailRes.status).toBe(409);
+  });
+
+  it("supports full Teacher Course CRUD, Module CRUD, and direct .txt resource upload", async () => {
+    currentActor = {
+      userId: "user-teacher-1",
+      email: "ksrinivas@sircrrengg.ac.in",
+      fullName: "Prof. K. Srinivas Rao",
+      departmentCode: "CSE",
+      roles: ["TEACHER"],
+      assignedCourseIds: [],
+      enrolledCourseIds: [],
+      scopedDepartmentCodes: [],
+    };
+
+    const createCourseRes = await postTeacherCourse(
+      new Request("http://localhost/api/v1/teacher/courses", {
+        method: "POST",
+        body: JSON.stringify({
+          code: "CS991",
+          title: "Distributed Systems Lab",
+          description: "Hands-on distributed consensus and replication lab course.",
+          departmentCode: "CSE",
+          semester: "Sem VII",
+          level: "Intermediate",
+        }),
+      }),
+    );
+    expect(createCourseRes.status).toBe(201);
+    const createdCourse = ((await createCourseRes.json()) as { course: { id: string } }).course;
+
+    const updateCourseRes = await patchTeacherCourse(
+      new Request("http://localhost/api/v1/teacher/courses", {
+        method: "PATCH",
+        body: JSON.stringify({
+          courseId: createdCourse.id,
+          action: "UPDATE",
+          title: "Distributed Systems & Consensus",
+          semester: "Sem VIII",
+        }),
+      }),
+    );
+    expect(updateCourseRes.status).toBe(200);
+    const updatedCourse = ((await updateCourseRes.json()) as { course: { title: string; semester: string } }).course;
+    expect(updatedCourse.title).toBe("Distributed Systems & Consensus");
+    expect(updatedCourse.semester).toBe("Sem VIII");
+
+    const addLessonRes = await postSectionLesson(
+      new Request(`http://localhost/api/v1/courses/${createdCourse.id}/sections`, {
+        method: "POST",
+        body: JSON.stringify({
+          sectionTitle: "Unit 1: Consensus",
+          title: "1.1 Raft Basics",
+          type: "ARTICLE",
+          duration: "15:00",
+          isPreview: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: createdCourse.id }) },
+    );
+    expect(addLessonRes.status).toBe(201);
+    const createdLesson = ((await addLessonRes.json()) as { lesson: { id: string } }).lesson;
+
+    const editLessonRes = await patchSectionLesson(
+      new Request(`http://localhost/api/v1/courses/${createdCourse.id}/sections`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          editLesson: {
+            lessonId: createdLesson.id,
+            sectionTitle: "Unit 1: Core Consensus",
+            title: "1.1 Raft State Machine",
+            type: "RESOURCE",
+            duration: "18:00",
+            isPreview: false,
+          },
+        }),
+      }),
+      { params: Promise.resolve({ id: createdCourse.id }) },
+    );
+    expect(editLessonRes.status).toBe(200);
+
+    const form = new FormData();
+    form.append("courseId", createdCourse.id);
+    form.append("file", new File(["Raft leader election notes"], "raft_notes.txt", { type: "text/plain" }));
+    const uploadRes = await postLessonResource(
+      new Request(`http://localhost/api/v1/lessons/${createdLesson.id}/resources`, {
+        method: "POST",
+        body: form,
+      }),
+      { params: Promise.resolve({ id: createdLesson.id }) },
+    );
+    expect(uploadRes.status).toBe(200);
+
+    const downloadRes = await getLessonResource(
+      new Request(`http://localhost/api/v1/lessons/${createdLesson.id}/resources?courseId=${createdCourse.id}`),
+      { params: Promise.resolve({ id: createdLesson.id }) },
+    );
+    expect(downloadRes.status).toBe(200);
+    expect(await downloadRes.text()).toContain("Raft leader election notes");
+
+    const delLessonRes = await deleteSectionLesson(
+      new Request(`http://localhost/api/v1/courses/${createdCourse.id}/sections?lessonId=${createdLesson.id}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: createdCourse.id }) },
+    );
+    expect(delLessonRes.status).toBe(200);
+    const afterLessonDel = ((await delLessonRes.json()) as { course: { lessons: unknown[] } }).course;
+    expect(afterLessonDel.lessons).toHaveLength(0);
+
+    const delCourseRes = await deleteTeacherCourse(
+      new Request(`http://localhost/api/v1/teacher/courses?courseId=${createdCourse.id}`, {
+        method: "DELETE",
+      }),
+    );
+    expect(delCourseRes.status).toBe(200);
   });
 });

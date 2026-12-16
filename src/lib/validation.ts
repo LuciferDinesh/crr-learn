@@ -29,12 +29,27 @@ export const createCourseSchema = z.object({
   level: z.enum(["Beginner", "Intermediate", "Advanced"]).default("Intermediate"),
 });
 
+export const updateCourseSchema = z.object({
+  courseId: z.string().min(1),
+  action: z.literal("UPDATE").optional(),
+  title: z.string().trim().min(3).max(160).optional(),
+  subtitle: z.string().trim().max(240).optional(),
+  description: z.string().trim().min(10).max(4000).optional(),
+  departmentCode: deptCodeEnum.optional(),
+  semester: z.string().trim().min(2).max(20).optional(),
+  level: z.enum(["Beginner", "Intermediate", "Advanced"]).optional(),
+  outcomes: z.array(z.string().trim().min(2).max(300)).max(20).optional(),
+  prerequisites: z.array(z.string().trim().min(2).max(300)).max(20).optional(),
+});
+
 export const createLessonSchema = z.object({
-  sectionTitle: z.string().trim().min(3).max(120),
-  title: z.string().trim().min(3).max(160),
+  sectionTitle: z.string().trim().min(2).max(120),
+  title: z.string().trim().min(2).max(160),
   type: z.enum(["VIDEO", "ARTICLE", "RESOURCE", "QUIZ", "ASSIGNMENT"]),
-  duration: z.string().trim().min(2).max(40).default("15:00"),
+  duration: z.string().trim().min(1).max(40).default("15:00"),
   isPreview: z.boolean().default(false),
+  textContent: z.string().max(200_000).optional(),
+  resourceName: z.string().trim().max(200).optional(),
 });
 
 export const uploadAuthorizationSchema = z.object({

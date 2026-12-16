@@ -496,6 +496,8 @@ export function addLessonToCourse(
     type: CRRLesson["type"];
     duration: string;
     isPreview: boolean;
+    textContent?: string;
+    resourceName?: string;
   },
 ): CRRLesson | null {
   const course = lmsStore.courses.find((c) => c.id === courseId);
@@ -509,6 +511,8 @@ export function addLessonToCourse(
     videoStatus: input.type === "VIDEO" ? "UPLOAD_PENDING" : "NA",
     isPreview: input.isPreview,
     completed: false,
+    ...(input.textContent ? { textContent: input.textContent } : {}),
+    ...(input.resourceName ? { resourceName: input.resourceName } : {}),
   };
   course.lessons.push(lesson);
   return lesson;

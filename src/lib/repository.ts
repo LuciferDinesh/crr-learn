@@ -39,7 +39,9 @@ type DbCourseRow = {
       type: CRRLesson["type"];
       isPreview: boolean;
       durationS: number;
+      articleMd: string | null;
       videoAsset: { status: string } | null;
+      resources: Array<{ fileName: string; objectKey: string; mimeType: string }>;
     }>;
   }>;
   _count: { enrollments: number };
@@ -74,6 +76,14 @@ export function mapDbCourseToCrrCourse(r: DbCourseRow): CRRCourse {
             ? "NA"
             : ((l.videoAsset?.status as CRRLesson["videoStatus"]) ?? "NA"),
         isPreview: l.isPreview,
+        ...(l.articleMd ? { textContent: l.articleMd } : {}),
+        ...(l.resources[0]
+          ? {
+              resourceName: l.resources[0].fileName,
+              resourceBlobUrl: l.resources[0].objectKey,
+              resourceMimeType: l.resources[0].mimeType,
+            }
+          : {}),
       })),
     ),
   };
@@ -85,7 +95,7 @@ const COURSE_INCLUDE = {
   sections: {
     orderBy: { position: "asc" as const },
     include: {
-      lessons: { orderBy: { position: "asc" as const }, include: { videoAsset: true } },
+      lessons: { orderBy: { position: "asc" as const }, include: { videoAsset: true, resources: true } },
     },
   },
   _count: { select: { enrollments: true } },
@@ -280,6 +290,75 @@ export async function updateCourseStatusRecord(
   return course;
 }
 
+export async function updateCourseDetailsRecord(
+  courseId: string,
+  input: {
+    title?: string;
+    subtitle?: string;
+    description?: string;
+    departmentCode?: string;
+    semester?: string;
+    level?: "Beginner" | "Intermediate" | "Advanced";
+    outcomes?: string[];
+    prerequisites?: string[];
+  },
+): Promise<CRRCourse | null> {
+  if (isDatabaseConfigured()) {
+    const prisma = getPrisma();
+    const dept = input.departmentCode
+      ? await prisma.department.findUnique({ where: { code: input.departmentCode } })
+      : null;
+    const updated = await prisma.course.update({
+      where: { id: courseId },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.subtitle !== undefined ? { subtitle: input.subtitle } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(dept ? { departmentId: dept.id } : {}),
+        ...(input.level !== undefined ? { level: input.level } : {}),
+        ...(input.outcomes !== undefined ? { outcomes: input.outcomes } : {}),
+        ...(input.prerequisites !== undefined ? { prerequisites: input.prerequisites } : {}),
+      },
+      include: COURSE_INCLUDE,
+    });
+    return mapDbCourseToCrrCourse(updated);
+  }
+
+  await ensureFallbackStateLoaded(true);
+  const course = lmsStore.courses.find((c) => c.id === courseId);
+  if (!course) return null;
+  if (input.title !== undefined) course.title = input.title;
+  if (input.subtitle !== undefined) course.subtitle = input.subtitle;
+  if (input.description !== undefined) course.description = input.description;
+  if (input.departmentCode !== undefined) course.departmentCode = input.departmentCode;
+  if (input.semester !== undefined) course.semester = input.semester;
+  if (input.level !== undefined) course.level = input.level;
+  if (input.outcomes !== undefined) course.outcomes = input.outcomes;
+  if (input.prerequisites !== undefined) course.prerequisites = input.prerequisites;
+  await saveFallbackState();
+  return course;
+}
+
+export async function deleteCourseRecord(courseId: string): Promise<boolean> {
+  if (isDatabaseConfigured()) {
+    const prisma = getPrisma();
+    const existing = await prisma.course.findUnique({ where: { id: courseId } });
+    if (!existing) return false;
+    await prisma.course.delete({ where: { id: courseId } });
+    return true;
+  }
+
+  await ensureFallbackStateLoaded(true);
+  const idx = lmsStore.courses.findIndex((c) => c.id === courseId);
+  if (idx < 0) return false;
+  lmsStore.courses.splice(idx, 1);
+  for (const enrolledSet of lmsStore.enrollments.values()) {
+    enrolledSet.delete(courseId);
+  }
+  await saveFallbackState();
+  return true;
+}
+
 export async function addLessonRecord(
   courseId: string,
   input: {
@@ -288,6 +367,8 @@ export async function addLessonRecord(
     type: CRRLesson["type"];
     duration: string;
     isPreview: boolean;
+    textContent?: string;
+    resourceName?: string;
   },
 ): Promise<CRRLesson | null> {
   if (isDatabaseConfigured()) {
@@ -310,6 +391,7 @@ export async function addLessonRecord(
         type: input.type,
         position: lessonCount + 1,
         isPreview: input.isPreview,
+        articleMd: input.textContent ?? null,
         durationS,
         ...(input.type === "VIDEO"
           ? {
@@ -336,6 +418,7 @@ export async function addLessonRecord(
           ? "NA"
           : ((created.videoAsset?.status as CRRLesson["videoStatus"]) ?? "NA"),
       isPreview: created.isPreview,
+      ...(created.articleMd ? { textContent: created.articleMd } : {}),
     };
   }
 
@@ -349,16 +432,31 @@ export async function updateCurriculumRecord(
   courseId: string,
   payload: {
     orderedLessonIds?: string[];
+    deleteLessonId?: string;
+    deleteSectionTitle?: string;
     editLesson?: {
       lessonId: string;
+      sectionTitle?: string;
       title?: string;
+      type?: CRRLesson["type"];
+      duration?: string;
       isPreview?: boolean;
       videoStatus?: CRRLesson["videoStatus"];
+      textContent?: string;
+      resourceName?: string;
     };
   },
 ): Promise<CRRCourse | null> {
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
+    if (payload.deleteLessonId) {
+      await prisma.lesson.delete({ where: { id: payload.deleteLessonId } }).catch(() => null);
+    }
+    if (payload.deleteSectionTitle) {
+      await prisma.courseSection
+        .deleteMany({ where: { courseId, title: payload.deleteSectionTitle } })
+        .catch(() => null);
+    }
     if (payload.orderedLessonIds) {
       for (let i = 0; i < payload.orderedLessonIds.length; i += 1) {
         const lid = payload.orderedLessonIds[i]!;
@@ -380,13 +478,31 @@ export async function updateCurriculumRecord(
       }
     }
     if (payload.editLesson) {
-      const { lessonId, title, isPreview, videoStatus } = payload.editLesson;
+      const { lessonId, sectionTitle, title, type, duration, isPreview, videoStatus, textContent } =
+        payload.editLesson;
+      let targetSectionId: string | undefined;
+      if (sectionTitle) {
+        let section = await prisma.courseSection.findFirst({
+          where: { courseId, title: sectionTitle },
+        });
+        if (!section) {
+          const maxPos = await prisma.courseSection.count({ where: { courseId } });
+          section = await prisma.courseSection.create({
+            data: { courseId, title: sectionTitle, position: maxPos + 1 },
+          });
+        }
+        targetSectionId = section.id;
+      }
       await prisma.lesson
         .update({
           where: { id: lessonId },
           data: {
-            ...(title ? { title } : {}),
+            ...(targetSectionId ? { sectionId: targetSectionId } : {}),
+            ...(title !== undefined ? { title } : {}),
+            ...(type !== undefined ? { type } : {}),
+            ...(duration !== undefined ? { durationS: parseDurationSeconds(duration) } : {}),
             ...(typeof isPreview === "boolean" ? { isPreview } : {}),
+            ...(textContent !== undefined ? { articleMd: textContent } : {}),
           },
         })
         .catch(() => null);
@@ -402,25 +518,101 @@ export async function updateCurriculumRecord(
   }
 
   await ensureFallbackStateLoaded(true);
+  const course = lmsStore.courses.find((c) => c.id === courseId);
+  if (!course) return null;
+
+  if (payload.deleteLessonId) {
+    course.lessons = course.lessons.filter((l) => l.id !== payload.deleteLessonId);
+  }
+  if (payload.deleteSectionTitle) {
+    course.lessons = course.lessons.filter((l) => l.sectionTitle !== payload.deleteSectionTitle);
+  }
   if (payload.orderedLessonIds) {
     reorderCourseLessons(courseId, payload.orderedLessonIds);
   }
-  const course = lmsStore.courses.find((c) => c.id === courseId);
-  if (!course) return null;
   if (payload.editLesson) {
     const lesson = course.lessons.find((l) => l.id === payload.editLesson?.lessonId);
     if (lesson) {
-      if (payload.editLesson.title) lesson.title = payload.editLesson.title;
+      if (payload.editLesson.sectionTitle !== undefined) {
+        lesson.sectionTitle = payload.editLesson.sectionTitle;
+      }
+      if (payload.editLesson.title !== undefined) lesson.title = payload.editLesson.title;
+      if (payload.editLesson.type !== undefined) {
+        lesson.type = payload.editLesson.type;
+        if (lesson.type === "VIDEO" && lesson.videoStatus === "NA") {
+          lesson.videoStatus = "UPLOAD_PENDING";
+        } else if (lesson.type !== "VIDEO" && lesson.videoStatus === "UPLOAD_PENDING") {
+          lesson.videoStatus = "NA";
+        }
+      }
+      if (payload.editLesson.duration !== undefined) {
+        lesson.duration = payload.editLesson.duration;
+      }
       if (typeof payload.editLesson.isPreview === "boolean") {
         lesson.isPreview = payload.editLesson.isPreview;
       }
-      if (payload.editLesson.videoStatus) {
+      if (payload.editLesson.videoStatus !== undefined) {
         lesson.videoStatus = payload.editLesson.videoStatus;
+      }
+      if (payload.editLesson.textContent !== undefined) {
+        lesson.textContent = payload.editLesson.textContent;
+      }
+      if (payload.editLesson.resourceName !== undefined) {
+        lesson.resourceName = payload.editLesson.resourceName;
       }
     }
   }
   await saveFallbackState();
   return course;
+}
+
+export async function saveLessonResourceRecord(
+  courseId: string,
+  lessonId: string,
+  input: {
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    textContent?: string;
+    blobUrl?: string;
+  },
+): Promise<CRRLesson | null> {
+  if (isDatabaseConfigured()) {
+    const prisma = getPrisma();
+    const existing = await prisma.lesson.findUnique({ where: { id: lessonId } });
+    if (!existing) return null;
+    await prisma.$transaction(async (tx) => {
+      if (input.textContent !== undefined) {
+        await tx.lesson.update({
+          where: { id: lessonId },
+          data: { articleMd: input.textContent },
+        });
+      }
+      await tx.lessonResource.deleteMany({ where: { lessonId } });
+      await tx.lessonResource.create({
+        data: {
+          lessonId,
+          fileName: input.fileName,
+          objectKey: input.blobUrl ?? `inline:${lessonId}:${input.fileName}`,
+          sizeBytes: input.sizeBytes,
+          mimeType: input.mimeType,
+        },
+      });
+    });
+    const updatedCourse = await getCourseRecord(courseId);
+    return updatedCourse?.lessons.find((l) => l.id === lessonId) ?? null;
+  }
+
+  await ensureFallbackStateLoaded(true);
+  const course = lmsStore.courses.find((c) => c.id === courseId);
+  const lesson = course?.lessons.find((l) => l.id === lessonId);
+  if (!lesson) return null;
+  if (input.textContent !== undefined) lesson.textContent = input.textContent;
+  lesson.resourceName = input.fileName;
+  lesson.resourceMimeType = input.mimeType;
+  if (input.blobUrl) lesson.resourceBlobUrl = input.blobUrl;
+  await saveFallbackState();
+  return lesson;
 }
 
 export async function enrollUserRecord(

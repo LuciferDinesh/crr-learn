@@ -22,6 +22,11 @@ import {
   MessageSquare,
   Megaphone,
   Eye,
+  Pencil,
+  Trash2,
+  FileText,
+  Save,
+  X,
 } from "lucide-react";
 
 const TEACHER_NAV: NavItem[] = [
@@ -38,7 +43,7 @@ const TEACHER_NAV: NavItem[] = [
 const MOBILE_TABS: NavItem[] = [
   { id: "dashboard", label: "Studio", icon: <LayoutDashboard className="h-4 w-4" /> },
   { id: "courses", label: "Courses", icon: <BookOpen className="h-4 w-4" /> },
-  { id: "videos", label: "Videos", icon: <Video className="h-4 w-4" /> },
+  { id: "curriculum", label: "Curriculum", icon: <ListOrdered className="h-4 w-4" /> },
   { id: "grading", label: "Grade", icon: <ClipboardCheck className="h-4 w-4" /> },
   { id: "learners", label: "Stats", icon: <BarChart3 className="h-4 w-4" /> },
 ];
@@ -152,6 +157,28 @@ export default function TeacherStudioPage() {
   const [lessonType, setLessonType] = useState<"VIDEO" | "ARTICLE" | "RESOURCE" | "QUIZ" | "ASSIGNMENT">("VIDEO");
   const [lessonDuration, setLessonDuration] = useState("22:00");
   const [lessonPreview, setLessonPreview] = useState(false);
+  const [lessonTextContent, setLessonTextContent] = useState("");
+
+  // Inline Course CRUD state in Curriculum Builder
+  const [editingCourseDetails, setEditingCourseDetails] = useState(false);
+  const [confirmDeleteCourse, setConfirmDeleteCourse] = useState(false);
+  const [inlineNewCourseOpen, setInlineNewCourseOpen] = useState(false);
+  const [editCourseTitle, setEditCourseTitle] = useState("");
+  const [editCourseSubtitle, setEditCourseSubtitle] = useState("");
+  const [editCourseDept, setEditCourseDept] = useState("CSE");
+  const [editCourseSem, setEditCourseSem] = useState("Sem V");
+  const [editCourseLevel, setEditCourseLevel] = useState<"Beginner" | "Intermediate" | "Advanced">("Intermediate");
+  const [editCourseDesc, setEditCourseDesc] = useState("");
+
+  // Inline Module/Lesson Edit state
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [editLessonSection, setEditLessonSection] = useState("");
+  const [editLessonTitle, setEditLessonTitle] = useState("");
+  const [editLessonType, setEditLessonType] = useState<"VIDEO" | "ARTICLE" | "RESOURCE" | "QUIZ" | "ASSIGNMENT">("VIDEO");
+  const [editLessonDuration, setEditLessonDuration] = useState("");
+  const [editLessonPreview, setEditLessonPreview] = useState(false);
+  const [editLessonText, setEditLessonText] = useState("");
+  const [confirmDeleteLessonId, setConfirmDeleteLessonId] = useState<string | null>(null);
 
   // Question / Quiz / Assignment builder fields
   const [qType, setQType] = useState<QuestionRow["type"]>("SINGLE_MCQ");
@@ -283,11 +310,69 @@ export default function TeacherStudioPage() {
     const data = (await res.json()) as { course?: CRRCourse; error?: string };
     if (res.ok && data.course) {
       setNotice(`Course ${data.course.code} created in DRAFT status.`);
+      setInlineNewCourseOpen(false);
       setSelectedCourseId(data.course.id);
       await refreshTeacherData(data.course.id);
-      setActiveNav("courses");
+      setActiveNav("curriculum");
     } else {
       setErrorMsg(data.error ?? "Failed to create course");
+    }
+  }
+
+  function openCourseEditor(course: CRRCourse) {
+    setEditCourseTitle(course.title);
+    setEditCourseSubtitle(course.subtitle ?? "");
+    setEditCourseDept(course.departmentCode);
+    setEditCourseSem(course.semester);
+    setEditCourseLevel(course.level);
+    setEditCourseDesc(course.description);
+    setEditingCourseDetails(true);
+    setConfirmDeleteCourse(false);
+  }
+
+  async function saveCourseDetails() {
+    if (!activeCourse) return;
+    setErrorMsg(null);
+    const res = await fetch("/api/v1/teacher/courses", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        courseId: activeCourse.id,
+        action: "UPDATE",
+        title: editCourseTitle.trim(),
+        subtitle: editCourseSubtitle.trim(),
+        departmentCode: editCourseDept,
+        semester: editCourseSem.trim(),
+        level: editCourseLevel,
+        description: editCourseDesc.trim(),
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setEditingCourseDetails(false);
+      setNotice(`Saved changes to ${activeCourse.code}: ${editCourseTitle.trim()}.`);
+      await refreshTeacherData(activeCourse.id);
+    } else {
+      setErrorMsg(data.error ?? "Failed to update course details");
+    }
+  }
+
+  async function deleteCourseById(courseId: string, courseCode: string) {
+    setErrorMsg(null);
+    const res = await fetch(`/api/v1/teacher/courses?courseId=${encodeURIComponent(courseId)}`, {
+      method: "DELETE",
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setConfirmDeleteCourse(false);
+      setEditingCourseDetails(false);
+      setNotice(`Deleted course ${courseCode}.`);
+      const remaining = courses.filter((c) => c.id !== courseId);
+      const nextId = remaining[0]?.id ?? "";
+      setSelectedCourseId(nextId);
+      await refreshTeacherData(nextId || undefined);
+    } else {
+      setErrorMsg(data.error ?? "Failed to delete course");
     }
   }
 
@@ -303,14 +388,92 @@ export default function TeacherStudioPage() {
         type: lessonType,
         duration: lessonDuration,
         isPreview: lessonPreview,
+        ...(lessonTextContent.trim() ? { textContent: lessonTextContent } : {}),
       }),
     });
     const data = (await res.json()) as { lesson?: { title: string }; error?: string };
     if (res.ok && data.lesson) {
+      setLessonTextContent("");
       setNotice(`Added lesson "${data.lesson.title}" to ${activeCourse.code}.`);
       await refreshTeacherData(activeCourse.id);
     } else {
       setErrorMsg(data.error ?? "Failed to add lesson");
+    }
+  }
+
+  function startEditingLesson(lesson: CRRCourse["lessons"][number]) {
+    setEditingLessonId(lesson.id);
+    setEditLessonSection(lesson.sectionTitle);
+    setEditLessonTitle(lesson.title);
+    setEditLessonType(lesson.type);
+    setEditLessonDuration(lesson.duration);
+    setEditLessonPreview(Boolean(lesson.isPreview));
+    setEditLessonText(lesson.textContent ?? "");
+    setConfirmDeleteLessonId(null);
+  }
+
+  async function saveLessonEdits(lessonId: string) {
+    if (!activeCourse) return;
+    setErrorMsg(null);
+    const res = await fetch(`/api/v1/courses/${activeCourse.id}/sections`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        editLesson: {
+          lessonId,
+          sectionTitle: editLessonSection.trim(),
+          title: editLessonTitle.trim(),
+          type: editLessonType,
+          duration: editLessonDuration.trim(),
+          isPreview: editLessonPreview,
+          textContent: editLessonText,
+        },
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setEditingLessonId(null);
+      setNotice(`Updated module/lesson "${editLessonTitle.trim()}".`);
+      await refreshTeacherData(activeCourse.id);
+    } else {
+      setErrorMsg(data.error ?? "Failed to update lesson");
+    }
+  }
+
+  async function deleteLessonById(lessonId: string, title: string) {
+    if (!activeCourse) return;
+    setErrorMsg(null);
+    const res = await fetch(
+      `/api/v1/courses/${activeCourse.id}/sections?lessonId=${encodeURIComponent(lessonId)}`,
+      { method: "DELETE" },
+    );
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setConfirmDeleteLessonId(null);
+      if (editingLessonId === lessonId) setEditingLessonId(null);
+      setNotice(`Deleted module/lesson "${title}".`);
+      await refreshTeacherData(activeCourse.id);
+    } else {
+      setErrorMsg(data.error ?? "Failed to delete lesson");
+    }
+  }
+
+  async function uploadLessonResourceFile(courseId: string, lessonId: string, file: File) {
+    setErrorMsg(null);
+    setNotice(`Uploading resource "${file.name}"...`);
+    const form = new FormData();
+    form.append("courseId", courseId);
+    form.append("file", file);
+    const res = await fetch(`/api/v1/lessons/${lessonId}/resources`, {
+      method: "POST",
+      body: form,
+    });
+    const data = (await res.json()) as { resourceName?: string; error?: string };
+    if (res.ok) {
+      setNotice(`Uploaded "${data.resourceName ?? file.name}" directly to module.`);
+      await refreshTeacherData(courseId);
+    } else {
+      setErrorMsg(data.error ?? "Failed to upload text/file resource");
     }
   }
 
@@ -786,52 +949,514 @@ export default function TeacherStudioPage() {
         </div>
       ) : null}
 
-      {activeNav === "curriculum" && activeCourse ? (
+      {activeNav === "curriculum" ? (
         <div className="space-y-4">
-          <h1 className="text-xl font-bold">Curriculum Builder · {activeCourse.code}</h1>
-          <div className="grid gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs sm:grid-cols-6">
-            <input value={lessonSection} onChange={(e) => setLessonSection(e.target.value)} placeholder="Section title" className="rounded-lg border border-[var(--crr-border)] px-3 py-2 sm:col-span-2" />
-            <input value={lessonTitle} onChange={(e) => setLessonTitle(e.target.value)} placeholder="Lesson title" className="rounded-lg border border-[var(--crr-border)] px-3 py-2 sm:col-span-2" />
-            <select value={lessonType} onChange={(e) => setLessonType(e.target.value as typeof lessonType)} className="rounded-lg border border-[var(--crr-border)] px-2.5 py-2">
-              <option value="VIDEO">VIDEO</option>
-              <option value="ARTICLE">ARTICLE</option>
-              <option value="RESOURCE">RESOURCE</option>
-              <option value="QUIZ">QUIZ</option>
-              <option value="ASSIGNMENT">ASSIGNMENT</option>
-            </select>
-            <input value={lessonDuration} onChange={(e) => setLessonDuration(e.target.value)} placeholder="Duration" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-2" />
-            <label className="flex items-center gap-2 sm:col-span-4">
-              <input type="checkbox" checked={lessonPreview} onChange={(e) => setLessonPreview(e.target.checked)} />
-              <span>Mark as Free Preview Lesson</span>
-            </label>
-            <button type="button" onClick={() => void addLesson()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white sm:col-span-2">
-              + Add Lesson
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 className="text-xl font-bold">
+                {activeCourse
+                  ? `Curriculum & Course CRUD · ${activeCourse.code}`
+                  : "Curriculum & Course CRUD"}
+              </h1>
+              {activeCourse ? (
+                <p className="text-xs text-[var(--crr-text-muted)]">
+                  {activeCourse.title} · {activeCourse.departmentCode} · {activeCourse.semester} ·{" "}
+                  <span className="font-semibold text-[var(--crr-accent)]">{activeCourse.status}</span>
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setInlineNewCourseOpen((prev) => !prev);
+                  setEditingCourseDetails(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] bg-white px-3 py-1.5 font-semibold"
+              >
+                <PlusCircle className="h-3.5 w-3.5 text-[var(--crr-primary)]" />{" "}
+                {inlineNewCourseOpen ? "Close New Course" : "+ New Course"}
+              </button>
+              {activeCourse ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      editingCourseDetails
+                        ? setEditingCourseDetails(false)
+                        : openCourseEditor(activeCourse)
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-primary)] bg-white px-3 py-1.5 font-semibold text-[var(--crr-primary)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />{" "}
+                    {editingCourseDetails ? "Close Course Editor" : "Edit Course"}
+                  </button>
+                  {activeCourse.status === "DRAFT" || activeCourse.status === "CHANGES_REQUESTED" ? (
+                    <button
+                      type="button"
+                      onClick={() => void submitForReview(activeCourse.id)}
+                      className="rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
+                    >
+                      Submit for Review
+                    </button>
+                  ) : null}
+                  {confirmDeleteCourse ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void deleteCourseById(activeCourse.id, activeCourse.code)}
+                        className="rounded-lg bg-[var(--crr-error)] px-3 py-1.5 font-semibold text-white"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCourse(false)}
+                        className="rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5 font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCourse(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] bg-white px-3 py-1.5 font-semibold text-[var(--crr-error)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete Course
+                    </button>
+                  )}
+                </>
+              ) : null}
+            </div>
           </div>
-          {activeCourse.lessons.map((l, idx) => (
-            <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
-              <div>
-                <p className="text-[10px] font-semibold uppercase text-[var(--crr-text-muted)]">{l.sectionTitle} · {l.type} · {l.duration}</p>
-                <p className="font-bold text-sm">{l.title}</p>
+
+          {inlineNewCourseOpen ? (
+            <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+              <p className="text-sm font-bold">Create New Course Draft</p>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                <input
+                  value={newCode}
+                  onChange={(e) => setNewCode(e.target.value)}
+                  className="rounded-lg border border-[var(--crr-border)] p-2"
+                  placeholder="Course Code (e.g., CS412)"
+                />
+                <input
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  className="rounded-lg border border-[var(--crr-border)] p-2 sm:col-span-2"
+                  placeholder="Course Title"
+                />
+                <select
+                  value={newDept}
+                  onChange={(e) => setNewDept(e.target.value)}
+                  className="rounded-lg border border-[var(--crr-border)] p-2"
+                >
+                  {CRR_DEPARTMENTS.map((d) => (
+                    <option key={d.code} value={d.code}>
+                      {d.code} — {d.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  value={newSem}
+                  onChange={(e) => setNewSem(e.target.value)}
+                  className="rounded-lg border border-[var(--crr-border)] p-2"
+                  placeholder="Semester (e.g., Sem V)"
+                />
+                <select
+                  value={newLevel}
+                  onChange={(e) => setNewLevel(e.target.value as typeof newLevel)}
+                  className="rounded-lg border border-[var(--crr-border)] p-2"
+                >
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+                <input
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  className="rounded-lg border border-[var(--crr-border)] p-2 sm:col-span-2"
+                  placeholder="Course Description"
+                />
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => void toggleLessonPreview(l.id, !l.isPreview)}
-                  className={`rounded-full px-2.5 py-1 font-semibold ${l.isPreview ? "bg-[var(--crr-success-bg)] text-[var(--crr-success)]" : "border border-[var(--crr-border)] text-[var(--crr-text-muted)]"}`}
+                  onClick={() => setInlineNewCourseOpen(false)}
+                  className="rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold"
                 >
-                  {l.isPreview ? "Preview ✓" : "Enrolled Only"}
+                  Cancel
                 </button>
-                <span className="rounded-full bg-[var(--crr-accent-soft)] px-2.5 py-1 font-semibold text-[var(--crr-accent)]">{l.videoStatus}</span>
-                <button type="button" disabled={idx === 0} onClick={() => void moveLesson(idx, -1)} aria-label="Move lesson up" className="rounded border border-[var(--crr-border)] p-1.5 disabled:opacity-40">
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </button>
-                <button type="button" disabled={idx === activeCourse.lessons.length - 1} onClick={() => void moveLesson(idx, 1)} aria-label="Move lesson down" className="rounded border border-[var(--crr-border)] p-1.5 disabled:opacity-40">
-                  <ArrowDown className="h-3.5 w-3.5" />
+                <button
+                  type="button"
+                  onClick={() => void createCourse()}
+                  className="rounded-lg bg-[var(--crr-primary)] px-4 py-1.5 font-semibold text-white"
+                >
+                  Create Course Draft
                 </button>
               </div>
             </div>
-          ))}
+          ) : null}
+
+          {editingCourseDetails && activeCourse ? (
+            <div className="space-y-3 rounded-xl border border-[var(--crr-primary)] bg-white p-4 text-xs">
+              <p className="text-sm font-bold">Edit Course · {activeCourse.code}</p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block font-semibold">Course Title</label>
+                  <input
+                    value={editCourseTitle}
+                    onChange={(e) => setEditCourseTitle(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block font-semibold">Subtitle</label>
+                  <input
+                    value={editCourseSubtitle}
+                    onChange={(e) => setEditCourseSubtitle(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">Department</label>
+                  <select
+                    value={editCourseDept}
+                    onChange={(e) => setEditCourseDept(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+                  >
+                    {CRR_DEPARTMENTS.map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">Semester</label>
+                  <input
+                    value={editCourseSem}
+                    onChange={(e) => setEditCourseSem(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold">Level</label>
+                  <select
+                    value={editCourseLevel}
+                    onChange={(e) => setEditCourseLevel(e.target.value as typeof editCourseLevel)}
+                    className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+                  >
+                    <option value="Beginner">Beginner</option>
+                    <option value="Intermediate">Intermediate</option>
+                    <option value="Advanced">Advanced</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <label className="mb-1 block font-semibold">Course Description</label>
+                  <textarea
+                    value={editCourseDesc}
+                    onChange={(e) => setEditCourseDesc(e.target.value)}
+                    rows={2}
+                    className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCourseDetails(false)}
+                  className="rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void saveCourseDetails()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-4 py-1.5 font-semibold text-white"
+                >
+                  <Save className="h-3.5 w-3.5" /> Save Course
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {activeCourse ? (
+            <>
+              <div className="grid gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs sm:grid-cols-6">
+                <input value={lessonSection} onChange={(e) => setLessonSection(e.target.value)} placeholder="Module / Unit title" className="rounded-lg border border-[var(--crr-border)] px-3 py-2 sm:col-span-2" />
+                <input value={lessonTitle} onChange={(e) => setLessonTitle(e.target.value)} placeholder="Lesson title" className="rounded-lg border border-[var(--crr-border)] px-3 py-2 sm:col-span-2" />
+                <select value={lessonType} onChange={(e) => setLessonType(e.target.value as typeof lessonType)} className="rounded-lg border border-[var(--crr-border)] px-2.5 py-2">
+                  <option value="VIDEO">VIDEO</option>
+                  <option value="ARTICLE">ARTICLE (Text)</option>
+                  <option value="RESOURCE">RESOURCE (.txt/.pdf)</option>
+                  <option value="QUIZ">QUIZ</option>
+                  <option value="ASSIGNMENT">ASSIGNMENT</option>
+                </select>
+                <input value={lessonDuration} onChange={(e) => setLessonDuration(e.target.value)} placeholder="Duration" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-2" />
+                <textarea
+                  value={lessonTextContent}
+                  onChange={(e) => setLessonTextContent(e.target.value)}
+                  rows={2}
+                  placeholder="Optional text/reading notes (or upload .txt/.md/video directly on any module below)"
+                  className="rounded-lg border border-[var(--crr-border)] px-3 py-2 sm:col-span-6"
+                />
+                <label className="flex items-center gap-2 sm:col-span-4">
+                  <input type="checkbox" checked={lessonPreview} onChange={(e) => setLessonPreview(e.target.checked)} />
+                  <span>Mark as Free Preview Lesson</span>
+                </label>
+                <button type="button" onClick={() => void addLesson()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white sm:col-span-2">
+                  + Add Module / Lesson
+                </button>
+              </div>
+
+              {activeCourse.lessons.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--crr-border)] bg-white p-6 text-center text-xs text-[var(--crr-text-muted)]">
+                  No modules or lessons added yet. Use the form above to add a video, text article, or downloadable resource module.
+                </div>
+              ) : null}
+
+              {activeCourse.lessons.map((l, idx) => {
+                const isEditing = editingLessonId === l.id;
+                const isConfirmingDelete = confirmDeleteLessonId === l.id;
+                return (
+                  <div key={l.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase text-[var(--crr-text-muted)]">
+                          {l.sectionTitle} · {l.type} · {l.duration}
+                        </p>
+                        <p className="text-sm font-bold">{l.title}</p>
+                        <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-[var(--crr-text-muted)]">
+                          {l.resourceName ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-[var(--crr-bg-canvas)] px-2 py-0.5 font-medium text-[var(--crr-secondary)]">
+                              <FileText className="h-3 w-3" /> {l.resourceName}
+                            </span>
+                          ) : null}
+                          {l.textContent ? (
+                            <span className="rounded bg-[var(--crr-success-bg)] px-2 py-0.5 font-medium text-[var(--crr-success)]">
+                              Text Content Ready ({l.textContent.length} chars)
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void toggleLessonPreview(l.id, !l.isPreview)}
+                          className={`rounded-full px-2.5 py-1 font-semibold ${l.isPreview ? "bg-[var(--crr-success-bg)] text-[var(--crr-success)]" : "border border-[var(--crr-border)] text-[var(--crr-text-muted)]"}`}
+                        >
+                          {l.isPreview ? "Preview ✓" : "Enrolled Only"}
+                        </button>
+                        {l.type === "VIDEO" ? (
+                          <>
+                            <span
+                              className={`rounded-full px-2.5 py-1 font-semibold ${
+                                l.videoStatus === "READY"
+                                  ? "bg-[var(--crr-success-bg)] text-[var(--crr-success)]"
+                                  : "bg-[var(--crr-accent-soft)] text-[var(--crr-accent)]"
+                              }`}
+                            >
+                              {l.videoStatus}
+                            </span>
+                            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--crr-primary)] px-2.5 py-1.5 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]">
+                              <UploadCloud className="h-3.5 w-3.5" /> Upload Video
+                              <input
+                                type="file"
+                                accept="video/mp4,video/webm,video/quicktime"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) {
+                                    void uploadNativeVideoFile(activeCourse.id, l.id, file);
+                                    e.target.value = "";
+                                  }
+                                }}
+                              />
+                            </label>
+                          </>
+                        ) : null}
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--crr-secondary)] px-2.5 py-1.5 font-semibold text-[var(--crr-secondary)] hover:bg-[var(--crr-bg-canvas)]">
+                          <FileText className="h-3.5 w-3.5" /> Upload .txt / File
+                          <input
+                            type="file"
+                            accept=".txt,.md,.csv,.pdf,.json,text/plain,text/markdown,application/pdf"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                void uploadLessonResourceFile(activeCourse.id, l.id, file);
+                                e.target.value = "";
+                              }
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEditing ? setEditingLessonId(null) : startEditingLesson(l)
+                          }
+                          aria-label={`Edit ${l.title}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5 font-semibold hover:bg-[var(--crr-bg-canvas)]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> {isEditing ? "Close" : "Edit"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => void moveLesson(idx, -1)}
+                          aria-label="Move lesson up"
+                          className="rounded border border-[var(--crr-border)] p-1.5 disabled:opacity-40"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === activeCourse.lessons.length - 1}
+                          onClick={() => void moveLesson(idx, 1)}
+                          aria-label="Move lesson down"
+                          className="rounded border border-[var(--crr-border)] p-1.5 disabled:opacity-40"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        {isConfirmingDelete ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void deleteLessonById(l.id, l.title)}
+                              className="rounded-lg bg-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-white"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteLessonId(null)}
+                              className="rounded-lg border border-[var(--crr-border)] px-2 py-1.5 font-semibold"
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteLessonId(l.id)}
+                            aria-label={`Delete ${l.title}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="space-y-3 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3.5">
+                        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                          <div>
+                            <label className="mb-1 block font-semibold">Module / Section Title</label>
+                            <input
+                              value={editLessonSection}
+                              onChange={(e) => setEditLessonSection(e.target.value)}
+                              className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block font-semibold">Lesson Title</label>
+                            <input
+                              value={editLessonTitle}
+                              onChange={(e) => setEditLessonTitle(e.target.value)}
+                              className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block font-semibold">Type</label>
+                            <select
+                              value={editLessonType}
+                              onChange={(e) =>
+                                setEditLessonType(e.target.value as typeof editLessonType)
+                              }
+                              className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                            >
+                              <option value="VIDEO">VIDEO</option>
+                              <option value="ARTICLE">ARTICLE (Text)</option>
+                              <option value="RESOURCE">RESOURCE (.txt/.pdf)</option>
+                              <option value="QUIZ">QUIZ</option>
+                              <option value="ASSIGNMENT">ASSIGNMENT</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block font-semibold">Duration</label>
+                            <input
+                              value={editLessonDuration}
+                              onChange={(e) => setEditLessonDuration(e.target.value)}
+                              className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                            <label className="font-semibold">
+                              Module Text / Reading Notes (or load from .txt/.md)
+                            </label>
+                            <label className="cursor-pointer rounded border border-[var(--crr-border)] bg-white px-2.5 py-1 font-semibold hover:bg-[var(--crr-primary-soft)]">
+                              Load .txt/.md into Editor
+                              <input
+                                type="file"
+                                accept=".txt,.md,.csv,text/plain,text/markdown"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  void f.text().then((txt) => setEditLessonText(txt));
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <textarea
+                            value={editLessonText}
+                            onChange={(e) => setEditLessonText(e.target.value)}
+                            rows={4}
+                            placeholder="Write or paste lecture notes / text reading content here..."
+                            className="w-full rounded-lg border border-[var(--crr-border)] bg-white p-2.5 font-mono text-[11px]"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={editLessonPreview}
+                              onChange={(e) => setEditLessonPreview(e.target.checked)}
+                            />
+                            Free Preview Lesson
+                          </label>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingLessonId(null)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] bg-white px-3 py-1.5 font-semibold"
+                            >
+                              <X className="h-3.5 w-3.5" /> Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void saveLessonEdits(l.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3.5 py-1.5 font-semibold text-white"
+                            >
+                              <Save className="h-3.5 w-3.5" /> Save Module Changes
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </>
+          ) : null}
         </div>
       ) : null}
 

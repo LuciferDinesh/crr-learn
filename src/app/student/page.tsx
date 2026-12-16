@@ -698,14 +698,21 @@ export default function StudentPortalPage() {
               </div>
               <div className="pt-3 text-xs text-[var(--crr-text-secondary)]">
                 {playerTab === "resources" && activeLesson ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span>📄 {playerCourse.code}_{activeLesson.id}_Notes.txt (Private Signed Download)</span>
-                    <a
-                      href={`/api/v1/lessons/${activeLesson.id}/resources?courseId=${playerCourse.id}`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Download Notes
-                    </a>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>📄 {activeLesson.resourceName || `${playerCourse.code}_${activeLesson.id}_Notes.txt`}</span>
+                      <a
+                        href={`/api/v1/lessons/${activeLesson.id}/resources?courseId=${playerCourse.id}`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download Resource
+                      </a>
+                    </div>
+                    {activeLesson.textContent ? (
+                      <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3 font-mono text-[11px] text-[var(--crr-text-primary)]">
+                        {activeLesson.textContent}
+                      </pre>
+                    ) : null}
                   </div>
                 ) : null}
                 {playerTab === "overview" ? <p>{playerCourse.description}</p> : null}

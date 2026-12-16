@@ -17,6 +17,10 @@ export interface CRRLesson {
   completed?: boolean;
   isPreview?: boolean;
   resumeAt?: string;
+  textContent?: string;
+  resourceName?: string;
+  resourceBlobUrl?: string;
+  resourceMimeType?: string;
 }
 
 export interface CRRCourse {
