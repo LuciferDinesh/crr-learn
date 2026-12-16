@@ -1,0 +1,1082 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { AppShell, type NavItem } from "@/components/AppShell";
+import { VideoPlayer } from "@/components/VideoPlayer";
+import {
+  CRR_COURSES,
+  CRR_DEPARTMENTS,
+  SYNTHETIC_CERTIFICATES,
+  type CRRCourse,
+} from "@/data/crr-demo-store";
+import {
+  Home,
+  Compass,
+  BookOpen,
+  FileText,
+  CheckSquare,
+  Award,
+  Bell,
+  User,
+  Play,
+  CheckCircle2,
+  Clock,
+  Download,
+  Lock,
+  AlertCircle,
+  Megaphone,
+} from "lucide-react";
+
+const STUDENT_NAV: NavItem[] = [
+  { id: "home", label: "Home", icon: <Home className="h-4 w-4" /> },
+  { id: "explore", label: "Explore Courses", icon: <Compass className="h-4 w-4" /> },
+  { id: "learning", label: "My Learning", icon: <BookOpen className="h-4 w-4" /> },
+  { id: "player", label: "Course Player", icon: <Play className="h-4 w-4" /> },
+  { id: "assignments", label: "Assignments & Grades", icon: <FileText className="h-4 w-4" /> },
+  { id: "quizzes", label: "Quizzes", icon: <CheckSquare className="h-4 w-4" /> },
+  { id: "certificates", label: "Certificates", icon: <Award className="h-4 w-4" /> },
+  { id: "notifications", label: "Notifications", icon: <Bell className="h-4 w-4" /> },
+  { id: "profile", label: "Profile", icon: <User className="h-4 w-4" /> },
+];
+
+const MOBILE_TABS: NavItem[] = [
+  { id: "home", label: "Home", icon: <Home className="h-4 w-4" /> },
+  { id: "explore", label: "Explore", icon: <Compass className="h-4 w-4" /> },
+  { id: "learning", label: "Learning", icon: <BookOpen className="h-4 w-4" /> },
+  { id: "quizzes", label: "Assess", icon: <CheckSquare className="h-4 w-4" /> },
+  { id: "profile", label: "Profile", icon: <User className="h-4 w-4" /> },
+];
+
+interface QuizItem {
+  id: string;
+  courseId: string;
+  title: string;
+  durationMin: number;
+  questions: Array<{
+    id: string;
+    type: "SINGLE_MCQ" | "MULTI_SELECT" | "TRUE_FALSE" | "SHORT_ANSWER" | "DESCRIPTIVE";
+    prompt: string;
+    marks: number;
+    options: Array<{ id: string; label: string }>;
+  }>;
+}
+
+interface SubmissionItem {
+  id: string;
+  fileName: string;
+  receiptCode: string;
+  version: number;
+  status: string;
+  score?: number;
+  maxMarks: number;
+  feedback?: string;
+}
+
+export default function StudentPortalPage() {
+  const router = useRouter();
+  const [activeNav, setActiveNav] = useState("home");
+  const [search, setSearch] = useState("");
+  const [deptFilter, setDeptFilter] = useState("ALL");
+  const [catalog, setCatalog] = useState<CRRCourse[]>(
+    CRR_COURSES.filter((c) => c.status === "PUBLISHED"),
+  );
+  const [enrolledIds, setEnrolledIds] = useState<string[]>([
+    "course-cs301",
+    "course-cs304",
+    "course-ai302",
+  ]);
+  const [selectedCourse, setSelectedCourse] = useState<CRRCourse | null>(null);
+  const [playerCourseId, setPlayerCourseId] = useState("course-cs301");
+  const [activeLessonId, setActiveLessonId] = useState("l-104");
+  const [playerTab, setPlayerTab] = useState<"overview" | "resources" | "notes" | "qa" | "announcements">("resources");
+  const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
+  const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [captionsUrl, setCaptionsUrl] = useState<string | null>(null);
+  const [hasUploadedMedia, setHasUploadedMedia] = useState(false);
+  const [coursePct, setCoursePct] = useState<number>(65);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [quiz, setQuiz] = useState<QuizItem | null>(null);
+  const [attemptId, setAttemptId] = useState<string | null>(null);
+  const [quizSecondsLeft, setQuizSecondsLeft] = useState(1200);
+  const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
+  const [selectedMulti, setSelectedMulti] = useState<Record<string, string[]>>({});
+  const [shortTexts, setShortTexts] = useState<Record<string, string>>({});
+  const [quizResult, setQuizResult] = useState<{
+    score: number;
+    maxScore: number;
+    passed: boolean;
+    review: Array<{ questionId: string; prompt: string; explanation: string }>;
+  } | null>(null);
+
+  const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
+  const [uploadName, setUploadName] = useState("22B81A0512_DP_Lab_v3.pdf");
+  const [certs, setCerts] = useState(SYNTHETIC_CERTIFICATES);
+  const [notes, setNotes] = useState<Array<{ id: string; timestampLabel: string; content: string }>>([]);
+  const [noteInput, setNoteInput] = useState("");
+  const [discussions, setDiscussions] = useState<
+    Array<{ id: string; authorName: string; title: string; body: string; reply?: string; createdAt: string }>
+  >([]);
+  const [announcements, setAnnouncements] = useState<
+    Array<{ id: string; title: string; body: string; authorName: string; createdAt: string }>
+  >([]);
+  const [qaTitle, setQaTitle] = useState("");
+  const [qaBody, setQaBody] = useState("");
+  const [notifications, setNotifications] = useState<
+    Array<{ id: string; tag: string; message: string; timeLabel: string; read: boolean }>
+  >([]);
+  const [emailDigest, setEmailDigest] = useState(true);
+  const [studentName, setStudentName] = useState("Student");
+  const [studentMeta, setStudentMeta] = useState("CRR Learn");
+  const [studentEmail, setStudentEmail] = useState("");
+
+  const loadCourseContext = useCallback(async (cid: string, lid: string) => {
+    const [noteRes, discRes, annRes] = await Promise.all([
+      fetch(`/api/v1/lessons/${lid}/notes`),
+      fetch(`/api/v1/courses/${cid}/discussions`),
+      fetch(`/api/v1/courses/${cid}/announcements`),
+    ]);
+    if (noteRes.ok) {
+      const nr = (await noteRes.json()) as { items: Array<{ id: string; timestampLabel: string; content: string }> };
+      setNotes(nr.items);
+    }
+    if (discRes.ok) {
+      const dr = (await discRes.json()) as {
+        items: Array<{ id: string; authorName: string; title: string; body: string; reply?: string; createdAt: string }>;
+      };
+      setDiscussions(dr.items);
+    }
+    if (annRes.ok) {
+      const ar = (await annRes.json()) as {
+        items: Array<{ id: string; title: string; body: string; authorName: string; createdAt: string }>;
+      };
+      setAnnouncements(ar.items);
+    }
+  }, []);
+
+  useEffect(() => {
+    async function bootstrap() {
+      const meCheck = await fetch("/api/v1/me");
+      if (meCheck.status === 401) {
+        router.replace("/");
+        return;
+      }
+      const [catRes, quizRes, subRes, certRes, notifRes] = await Promise.all([
+        fetch("/api/v1/catalog/courses"),
+        fetch("/api/v1/quizzes?courseId=course-cs301"),
+        fetch("/api/v1/assignments"),
+        fetch("/api/v1/certificates"),
+        fetch("/api/v1/notifications"),
+      ]);
+      if (catRes.ok) setCatalog(((await catRes.json()) as { items: CRRCourse[] }).items);
+      if (meCheck.ok) {
+        const m = (await meCheck.json()) as {
+          actor?: { fullName?: string; email?: string; departmentCode?: string; enrolledCourseIds?: string[] };
+        };
+        if (m.actor?.enrolledCourseIds) setEnrolledIds(m.actor.enrolledCourseIds);
+        if (m.actor?.email) setStudentEmail(m.actor.email);
+        if (m.actor?.fullName) {
+          const cleanName = m.actor.fullName.replace(/\s*\([^)]+\)$/, "");
+          const regMatch = m.actor.fullName.match(/\(([^)]+)\)$/);
+          setStudentName(cleanName);
+          setStudentMeta(
+            `${regMatch ? `${regMatch[1]} · ` : ""}B.Tech ${m.actor.departmentCode ?? "CSE"}`,
+          );
+        }
+      }
+      if (quizRes.ok) {
+        const q = (await quizRes.json()) as { items: QuizItem[] };
+        if (q.items[0]) setQuiz(q.items[0]);
+      }
+      if (subRes.ok) setSubmissions(((await subRes.json()) as { items: SubmissionItem[] }).items);
+      if (certRes.ok) setCerts(((await certRes.json()) as { items: typeof SYNTHETIC_CERTIFICATES }).items);
+      if (notifRes.ok) {
+        const nfr = (await notifRes.json()) as {
+          items: Array<{ id: string; tag: string; message: string; timeLabel: string; read: boolean }>;
+        };
+        setNotifications(nfr.items);
+      }
+      await Promise.all([
+        loadCourseContext("course-cs301", "l-104"),
+        requestPlayback("course-cs301", "l-104"),
+      ]);
+    }
+    void bootstrap();
+  }, [loadCourseContext, router]);
+
+  useEffect(() => {
+    if (!attemptId) return;
+    const t = setInterval(() => {
+      setQuizSecondsLeft((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [attemptId]);
+
+  const filteredCatalog = catalog.filter((c) => {
+    const matchDept = deptFilter === "ALL" || c.departmentCode === deptFilter;
+    const q = search.trim().toLowerCase();
+    const matchQ =
+      !q ||
+      c.title.toLowerCase().includes(q) ||
+      c.code.toLowerCase().includes(q) ||
+      c.instructorName.toLowerCase().includes(q);
+    return matchDept && matchQ;
+  });
+
+  const playerCourse =
+    catalog.find((c) => c.id === playerCourseId) ??
+    catalog[0] ??
+    (CRR_COURSES[0] as CRRCourse);
+  const activeLesson =
+    playerCourse.lessons.find((l) => l.id === activeLessonId) ?? playerCourse.lessons[0];
+
+  async function enroll(courseId: string) {
+    setErrorBanner(null);
+    const res = await fetch(`/api/v1/courses/${courseId}/enroll`, { method: "POST" });
+    const data = (await res.json()) as { enrolledCourseIds?: string[]; error?: string };
+    if (!res.ok) {
+      setErrorBanner(data.error ?? "Enrollment failed");
+      return;
+    }
+    if (data.enrolledCourseIds) setEnrolledIds(data.enrolledCourseIds);
+    setSelectedCourse(null);
+    setStatusMessage("Enrolled successfully via server authorization.");
+    setActiveNav("learning");
+  }
+
+  async function openCourseInPlayer(course: CRRCourse) {
+    const firstLesson = course.lessons[0]?.id ?? "l-104";
+    setPlayerCourseId(course.id);
+    setActiveLessonId(firstLesson);
+    setActiveNav("player");
+    await Promise.all([requestPlayback(course.id, firstLesson), loadCourseContext(course.id, firstLesson)]);
+  }
+
+  async function requestPlayback(courseId: string, lessonId: string) {
+    setErrorBanner(null);
+    const res = await fetch("/api/v1/video/playback-authorizations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId, lessonId }),
+    });
+    const data = (await res.json()) as {
+      expiresAt?: string;
+      hlsUrl?: string;
+      streamUrl?: string;
+      captionsUrl?: string;
+      hasUploadedMedia?: boolean;
+      error?: string;
+    };
+    if (res.ok && data.hlsUrl) {
+      setStreamUrl(data.streamUrl ?? data.hlsUrl);
+      setCaptionsUrl(data.captionsUrl ?? `${data.hlsUrl}&track=vtt`);
+      setHasUploadedMedia(Boolean(data.hasUploadedMedia));
+      setPlaybackNotice(
+        `${data.hasUploadedMedia ? "CRR Native Video" : "Signed Stream"} active until ${new Date(data.expiresAt ?? "").toLocaleTimeString()}`,
+      );
+    } else {
+      setStreamUrl(null);
+      setCaptionsUrl(null);
+      setHasUploadedMedia(false);
+      setPlaybackNotice(data.error ?? "Playback authorization denied");
+    }
+  }
+
+  const saveProgress = useCallback(
+    async (positionSeconds: number, completed?: boolean) => {
+      if (!activeLesson) return;
+      const res = await fetch(`/api/v1/lessons/${activeLesson.id}/progress`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ courseId: playerCourse.id, positionSeconds, completed }),
+      });
+      const data = (await res.json()) as { coursePercent?: number };
+      if (res.ok && typeof data.coursePercent === "number") {
+        setCoursePct(data.coursePercent);
+        if (completed) {
+          setStatusMessage(`Lesson marked complete. Server-calculated progress: ${data.coursePercent}%`);
+        }
+      }
+    },
+    [activeLesson, playerCourse.id],
+  );
+
+  async function startQuizAttempt() {
+    if (!quiz) return;
+    setErrorBanner(null);
+    setQuizResult(null);
+    const res = await fetch(`/api/v1/quizzes/${quiz.id}/attempts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "START" }),
+    });
+    const data = (await res.json()) as { attempt?: { id: string }; error?: string };
+    if (res.ok && data.attempt) {
+      setAttemptId(data.attempt.id);
+      setQuizSecondsLeft(quiz.durationMin * 60);
+      setActiveQuestionIdx(0);
+    } else {
+      setErrorBanner(data.error ?? "Unable to start attempt");
+    }
+  }
+
+  async function submitQuiz() {
+    if (!quiz || !attemptId) return;
+    const answers = quiz.questions.map((q) => ({
+      questionId: q.id,
+      selectedOptionIds: selectedMulti[q.id] ?? [],
+      shortText: shortTexts[q.id],
+    }));
+    const res = await fetch(`/api/v1/quizzes/${quiz.id}/attempts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ attemptId, answers }),
+    });
+    const data = (await res.json()) as {
+      attempt?: { score: number; maxScore: number; passed: boolean };
+      review?: Array<{ questionId: string; prompt: string; explanation: string }>;
+      error?: string;
+    };
+    if (res.ok && data.attempt) {
+      setQuizResult({
+        score: data.attempt.score,
+        maxScore: data.attempt.maxScore,
+        passed: data.attempt.passed,
+        review: data.review ?? [],
+      });
+      setAttemptId(null);
+    } else {
+      setErrorBanner(data.error ?? "Quiz submission failed");
+    }
+  }
+
+  async function submitAssignment() {
+    setErrorBanner(null);
+    const res = await fetch("/api/v1/assignments/asg-cs301-2/submissions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        courseId: "course-cs301",
+        fileName: uploadName,
+        fileSizeBytes: 3_200_000,
+      }),
+    });
+    const data = (await res.json()) as { submission?: SubmissionItem; error?: string };
+    if (res.ok && data.submission) {
+      setSubmissions((prev) => [data.submission as SubmissionItem, ...prev]);
+      setStatusMessage(`Assignment uploaded · Receipt ${data.submission.receiptCode} (v${data.submission.version})`);
+    } else {
+      setErrorBanner(data.error ?? "Upload failed");
+    }
+  }
+
+  async function claimCertificate(courseId: string) {
+    setErrorBanner(null);
+    const res = await fetch("/api/v1/certificates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId }),
+    });
+    const data = (await res.json()) as {
+      certificate?: (typeof SYNTHETIC_CERTIFICATES)[number];
+      existing?: boolean;
+      error?: string;
+    };
+    if (res.ok && data.certificate) {
+      if (!data.existing) {
+        setCerts((prev) => [data.certificate as (typeof SYNTHETIC_CERTIFICATES)[number], ...prev]);
+      }
+      setStatusMessage(`Certificate verified: ${data.certificate.verificationCode}`);
+    } else {
+      setErrorBanner(data.error ?? "Not yet eligible for certificate");
+    }
+  }
+
+  async function addNote() {
+    if (!noteInput.trim() || !activeLesson) return;
+    const res = await fetch(`/api/v1/lessons/${activeLesson.id}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timestampLabel: activeLesson.resumeAt ?? "14:22", content: noteInput.trim() }),
+    });
+    const data = (await res.json()) as { note?: { id: string; timestampLabel: string; content: string } };
+    if (res.ok && data.note) {
+      setNotes((prev) => [data.note!, ...prev]);
+      setNoteInput("");
+    }
+  }
+
+  async function postDiscussion() {
+    if (!qaTitle.trim() || !qaBody.trim()) return;
+    const res = await fetch(`/api/v1/courses/${playerCourse.id}/discussions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: qaTitle.trim(), body: qaBody.trim() }),
+    });
+    const data = (await res.json()) as {
+      thread?: { id: string; authorName: string; title: string; body: string; reply?: string; createdAt: string };
+    };
+    if (res.ok && data.thread) {
+      setDiscussions((prev) => [data.thread!, ...prev]);
+      setQaTitle("");
+      setQaBody("");
+    }
+  }
+
+  async function markAllNotificationsRead() {
+    const res = await fetch("/api/v1/notifications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = (await res.json()) as {
+      items?: Array<{ id: string; tag: string; message: string; timeLabel: string; read: boolean }>;
+    };
+    if (res.ok && data.items) setNotifications(data.items);
+  }
+
+  async function revokeOtherSessions() {
+    const res = await fetch("/api/v1/auth/revoke-sessions", { method: "POST" });
+    if (res.ok) setStatusMessage("All active tokens revoked and audited.");
+  }
+
+  const currentQuestion = quiz?.questions[activeQuestionIdx];
+  const quizMins = Math.floor(quizSecondsLeft / 60);
+  const quizSecs = quizSecondsLeft % 60;
+
+  return (
+    <AppShell
+      roleLabel="STUDENT"
+      userName={studentName}
+      userMeta={studentMeta}
+      navItems={STUDENT_NAV}
+      activeNav={activeNav}
+      onSelectNav={(id) => {
+        setSelectedCourse(null);
+        setStatusMessage(null);
+        setErrorBanner(null);
+        setActiveNav(id);
+      }}
+      mobileTabs={MOBILE_TABS}
+      searchValue={search}
+      onSearchChange={(v) => {
+        setSearch(v);
+        if (activeNav !== "explore") setActiveNav("explore");
+      }}
+    >
+      {statusMessage ? (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--crr-success)] bg-[var(--crr-success-bg)] px-4 py-2.5 text-xs font-medium text-[var(--crr-success)]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{statusMessage}</span>
+        </div>
+      ) : null}
+      {errorBanner ? (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-[var(--crr-error)] bg-[var(--crr-error-bg)] px-4 py-2.5 text-xs font-medium text-[var(--crr-error)]">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{errorBanner}</span>
+        </div>
+      ) : null}
+
+      {selectedCourse ? (
+        <div className="space-y-5">
+          <button type="button" onClick={() => setSelectedCourse(null)} className="text-xs font-semibold text-[var(--crr-primary)] hover:underline">
+            ← Back to Catalog
+          </button>
+          <div className="grid gap-6 lg:grid-cols-3">
+            <div className="space-y-5 lg:col-span-2">
+              <div className="rounded-2xl bg-[var(--crr-secondary)] p-6 text-white">
+                <span className="inline-block rounded-full bg-[var(--crr-primary)] px-3 py-1 text-[10px] font-semibold">
+                  {selectedCourse.departmentCode} · {selectedCourse.semester} · JNTUK R23
+                </span>
+                <h1 className="mt-3 text-2xl font-bold">{selectedCourse.code}: {selectedCourse.title}</h1>
+                <p className="mt-2 text-sm text-slate-200">{selectedCourse.description}</p>
+                <p className="mt-3 text-xs text-[var(--crr-primary-soft)]">
+                  Instructor: {selectedCourse.instructorName} · {selectedCourse.enrolledCount} Enrolled · {selectedCourse.level}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5">
+                <h2 className="text-base font-bold">Learning Outcomes &amp; Prerequisites</h2>
+                <ul className="mt-2 space-y-1.5 text-xs text-[var(--crr-text-secondary)]">
+                  {selectedCourse.outcomes.map((o) => <li key={o}>✓ {o}</li>)}
+                  <li className="pt-1 text-[var(--crr-text-muted)]">Prerequisites: {selectedCourse.prerequisites.join(", ")}</li>
+                </ul>
+              </div>
+              <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5">
+                <h2 className="text-base font-bold">Curriculum Preview ({selectedCourse.lessons.length} Activities)</h2>
+                <div className="mt-3 space-y-2">
+                  {selectedCourse.lessons.map((l) => (
+                    <div key={l.id} className="flex items-center justify-between rounded-lg bg-[var(--crr-bg-canvas)] px-3.5 py-2.5 text-xs">
+                      <span className="font-medium">
+                        {l.isPreview ? "▶ " : <Lock className="mr-1 inline h-3 w-3 text-slate-400" />}
+                        {l.title}
+                      </span>
+                      <span className="text-[var(--crr-text-muted)]">{l.duration}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="h-fit rounded-xl border border-[var(--crr-border)] bg-white p-5 shadow-sm">
+              <div className="flex h-36 items-center justify-center rounded-lg bg-[var(--crr-secondary-dark)] text-xs font-semibold text-white">
+                ▶ Preview Lecture (02:15)
+              </div>
+              <p className="mt-4 text-lg font-bold">Free Institutional Enrollment</p>
+              <button
+                type="button"
+                onClick={() => void enroll(selectedCourse.id)}
+                className="mt-4 min-h-[44px] w-full rounded-lg bg-[var(--crr-primary)] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[var(--crr-primary-dark)]"
+              >
+                {enrolledIds.includes(selectedCourse.id) ? "Open in My Learning →" : "Enroll in Course"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "home" ? (
+        <div className="space-y-6">
+          <h1 className="text-xl font-bold sm:text-2xl">
+            Welcome back, {studentName} · {studentMeta}
+          </h1>
+          <div className="flex flex-col justify-between gap-4 rounded-2xl bg-[var(--crr-secondary)] p-5 text-white sm:flex-row sm:items-center sm:p-6">
+            <div className="space-y-1.5">
+              <span className="inline-block rounded-full bg-[var(--crr-primary)] px-2.5 py-0.5 text-[10px] font-semibold">
+                RESUME WATCHING · {coursePct}% COMPLETED
+              </span>
+              <h2 className="text-base font-bold sm:text-lg">
+                CS301: Design &amp; Analysis of Algorithms — 3.1 Optimal Substructure
+              </h2>
+              <p className="text-xs text-slate-300">Paused at 14:22 / 28:40 · Prof. K. Srinivas Rao</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void openCourseInPlayer(playerCourse)}
+              className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 text-xs font-semibold text-white"
+            >
+              <Play className="h-4 w-4" /> Resume Lesson
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+            {[
+              ["ENROLLED", `${enrolledIds.length} Active`, "CSE & Electives"],
+              ["AVG PROGRESS", `${coursePct}%`, "Server-verified"],
+              ["QUIZZES DUE", "1 Active", "DP Quiz 2"],
+              ["CERTIFICATES", `${certs.length} Earned`, "Verified CRRE IDs"],
+            ].map(([label, val, sub]) => (
+              <div key={label} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
+                <p className="text-[10px] font-semibold text-[var(--crr-text-muted)]">{label}</p>
+                <p className="mt-1 text-xl font-bold text-[var(--crr-secondary)]">{val}</p>
+                <p className="mt-0.5 text-[11px] font-medium text-[var(--crr-primary)]">{sub}</p>
+              </div>
+            ))}
+          </div>
+          {announcements[0] ? (
+            <div className="flex items-start gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+              <Megaphone className="h-4 w-4 shrink-0 text-[var(--crr-primary)]" />
+              <div>
+                <p className="font-bold">{announcements[0].title}</p>
+                <p className="mt-0.5 text-[var(--crr-text-muted)]">{announcements[0].body} — {announcements[0].authorName}</p>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "explore" ? (
+        <div className="space-y-5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <h1 className="text-xl font-bold sm:text-2xl">Explore CRR Course Catalog</h1>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter by course code or faculty..."
+              className="rounded-lg border border-[var(--crr-border)] bg-white px-3 py-2 text-xs lg:hidden"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {["ALL", ...CRR_DEPARTMENTS.slice(0, 7).map((d) => d.code)].map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setDeptFilter(code)}
+                className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold ${
+                  deptFilter === code
+                    ? "bg-[var(--crr-primary)] text-white"
+                    : "border border-[var(--crr-border)] bg-white text-[var(--crr-text-secondary)]"
+                }`}
+              >
+                {code === "ALL" ? "All Depts" : code}
+              </button>
+            ))}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredCatalog.map((c) => (
+              <div key={c.id} className="flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white">
+                <div>
+                  <div className="flex h-28 flex-col justify-between bg-[var(--crr-secondary)] p-3.5 text-white">
+                    <span className="w-fit rounded-full bg-[var(--crr-primary)] px-2.5 py-0.5 text-[10px] font-semibold">
+                      {c.departmentCode} · {c.semester}
+                    </span>
+                    <span className="text-[11px] text-slate-200">▶ {c.lessons.length} Activities · {c.level}</span>
+                  </div>
+                  <div className="p-4">
+                    <h3 className="text-sm font-bold">{c.code}: {c.title}</h3>
+                    <p className="mt-1 text-xs text-[var(--crr-text-muted)]">{c.instructorName}</p>
+                  </div>
+                </div>
+                <div className="p-4 pt-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCourse(c)}
+                    className="min-h-[40px] w-full rounded-lg border border-[var(--crr-border)] px-3 py-2 text-xs font-semibold hover:border-[var(--crr-primary)] hover:text-[var(--crr-primary)]"
+                  >
+                    View Course &amp; Enroll
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "learning" ? (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold sm:text-2xl">My Enrolled Courses</h1>
+          {catalog
+            .filter((c) => enrolledIds.includes(c.id))
+            .map((c) => (
+              <div key={c.id} className="flex flex-col justify-between gap-4 rounded-xl border border-[var(--crr-border)] bg-white p-5 sm:flex-row sm:items-center">
+                <div className="space-y-1">
+                  <span className="text-[11px] font-semibold text-[var(--crr-primary)]">{c.departmentCode} · {c.instructorName}</span>
+                  <h2 className="text-base font-bold">{c.code}: {c.title}</h2>
+                  <p className="text-xs text-[var(--crr-text-muted)]">
+                    {c.id === "course-cs301" ? coursePct : c.avgCompletion}% server-verified completion
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void openCourseInPlayer(c)}
+                  className="min-h-[44px] rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 text-xs font-semibold text-white"
+                >
+                  ▶ Open Player
+                </button>
+              </div>
+            ))}
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "player" ? (
+        <div className="grid gap-5 lg:grid-cols-3">
+          <div className="space-y-4 lg:col-span-2">
+            <VideoPlayer
+              courseCode={playerCourse.code}
+              lessonTitle={activeLesson?.title ?? "Lecture"}
+              durationLabel={activeLesson?.duration ?? "28:40"}
+              playbackNotice={playbackNotice}
+              streamUrl={streamUrl}
+              captionsUrl={captionsUrl}
+              hasUploadedMedia={hasUploadedMedia}
+              onSaveProgress={(pos, done) => void saveProgress(pos, done)}
+            />
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
+              <div className="flex flex-wrap gap-3 border-b border-[var(--crr-border)] pb-3 text-xs font-semibold">
+                {(["overview", "resources", "notes", "qa", "announcements"] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setPlayerTab(tab)}
+                    className={playerTab === tab ? "text-[var(--crr-primary)] underline" : "text-[var(--crr-text-muted)]"}
+                  >
+                    {tab.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <div className="pt-3 text-xs text-[var(--crr-text-secondary)]">
+                {playerTab === "resources" && activeLesson ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>📄 {playerCourse.code}_{activeLesson.id}_Notes.txt (Private Signed Download)</span>
+                    <a
+                      href={`/api/v1/lessons/${activeLesson.id}/resources?courseId=${playerCourse.id}`}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Download Notes
+                    </a>
+                  </div>
+                ) : null}
+                {playerTab === "overview" ? <p>{playerCourse.description}</p> : null}
+                {playerTab === "notes" ? (
+                  <div className="space-y-3">
+                    <div className="flex gap-2">
+                      <input
+                        value={noteInput}
+                        onChange={(e) => setNoteInput(e.target.value)}
+                        placeholder={`Add bookmark note @ ${activeLesson?.resumeAt ?? "14:22"}...`}
+                        className="flex-1 rounded-lg border border-[var(--crr-border)] px-3 py-2"
+                      />
+                      <button type="button" onClick={() => void addNote()} className="rounded-lg bg-[var(--crr-primary)] px-3.5 py-2 font-semibold text-white">
+                        Save Note
+                      </button>
+                    </div>
+                    {notes.map((n) => (
+                      <div key={n.id} className="rounded-lg bg-[var(--crr-bg-canvas)] p-2.5">
+                        <span className="font-semibold text-[var(--crr-primary)]">@{n.timestampLabel}</span> {n.content}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {playerTab === "qa" ? (
+                  <div className="space-y-3">
+                    <div className="space-y-2 rounded-lg bg-[var(--crr-bg-canvas)] p-3">
+                      <input
+                        value={qaTitle}
+                        onChange={(e) => setQaTitle(e.target.value)}
+                        placeholder="Question title..."
+                        className="w-full rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                      />
+                      <div className="flex gap-2">
+                        <input
+                          value={qaBody}
+                          onChange={(e) => setQaBody(e.target.value)}
+                          placeholder="Ask the faculty or peers..."
+                          className="flex-1 rounded border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        />
+                        <button type="button" onClick={() => void postDiscussion()} className="rounded-lg bg-[var(--crr-primary)] px-3.5 py-1.5 font-semibold text-white">
+                          Post Question
+                        </button>
+                      </div>
+                    </div>
+                    {discussions.map((d) => (
+                      <div key={d.id} className="rounded-lg border border-[var(--crr-border)] p-3 space-y-1">
+                        <p className="font-bold text-[var(--crr-secondary)]">{d.title}</p>
+                        <p className="text-[11px] text-[var(--crr-text-muted)]">{d.authorName} · {d.createdAt}</p>
+                        <p>{d.body}</p>
+                        {d.reply ? <p className="rounded bg-[var(--crr-primary-soft)] p-2 text-[11px] text-[var(--crr-primary)]">{d.reply}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {playerTab === "announcements" ? (
+                  <div className="space-y-2">
+                    {announcements.map((a) => (
+                      <div key={a.id} className="rounded-lg bg-[var(--crr-bg-canvas)] p-3">
+                        <p className="font-bold">{a.title}</p>
+                        <p className="mt-0.5">{a.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
+            <h2 className="text-sm font-bold">{playerCourse.code} Curriculum ({coursePct}%)</h2>
+            <div className="mt-3 space-y-2">
+              {playerCourse.lessons.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() => {
+                    if (l.type === "QUIZ") setActiveNav("quizzes");
+                    else if (l.type === "ASSIGNMENT") setActiveNav("assignments");
+                    else {
+                      setActiveLessonId(l.id);
+                      void requestPlayback(playerCourse.id, l.id);
+                    }
+                  }}
+                  className={`flex w-full items-center justify-between rounded-lg p-2.5 text-left text-xs ${
+                    l.id === activeLessonId
+                      ? "bg-[var(--crr-primary-soft)] font-semibold text-[var(--crr-primary)]"
+                      : "bg-[var(--crr-bg-canvas)] text-[var(--crr-text-primary)]"
+                  }`}
+                >
+                  <span>{l.completed ? "✓ " : "▶ "}{l.title}</span>
+                  <span className="text-[10px] text-[var(--crr-text-muted)]">{l.duration}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "quizzes" ? (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-xl font-bold">{quiz?.title ?? "Course Quiz"}</h1>
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--crr-warning-bg)] px-3 py-1 text-xs font-semibold text-[var(--crr-warning)]">
+              <Clock className="h-3.5 w-3.5" /> Server Timer: {String(quizMins).padStart(2, "0")}:{String(quizSecs).padStart(2, "0")}
+            </span>
+          </div>
+
+          {!attemptId && !quizResult ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-6 space-y-3">
+              <p className="text-sm font-semibold">Server-Authoritative Quiz Attempt</p>
+              <p className="text-xs text-[var(--crr-text-muted)]">
+                Supports Single MCQ, Multi-Select, True/False, and Short Answer. Answer keys remain hidden on the server until submission.
+              </p>
+              <button type="button" onClick={() => void startQuizAttempt()} className="min-h-[44px] rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 text-xs font-semibold text-white">
+                Start Timed Attempt →
+              </button>
+            </div>
+          ) : null}
+
+          {attemptId && quiz && currentQuestion ? (
+            <div className="grid gap-5 lg:grid-cols-3">
+              <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 space-y-4 lg:col-span-2">
+                <p className="text-xs font-semibold text-[var(--crr-primary)]">
+                  Question {activeQuestionIdx + 1} of {quiz.questions.length} · {currentQuestion.type} · {currentQuestion.marks} Marks
+                </p>
+                <p className="text-sm font-semibold">{currentQuestion.prompt}</p>
+                {currentQuestion.type === "SHORT_ANSWER" || currentQuestion.type === "DESCRIPTIVE" ? (
+                  <input
+                    value={shortTexts[currentQuestion.id] ?? ""}
+                    onChange={(e) => setShortTexts((prev) => ({ ...prev, [currentQuestion.id]: e.target.value }))}
+                    placeholder="Type your answer..."
+                    className="w-full rounded-lg border border-[var(--crr-border)] px-3 py-2.5 text-xs"
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    {currentQuestion.options.map((opt) => {
+                      const curr = selectedMulti[currentQuestion.id] ?? [];
+                      const isSel = curr.includes(opt.id);
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedMulti((prev) => {
+                              const prevArr = prev[currentQuestion.id] ?? [];
+                              if (currentQuestion.type === "MULTI_SELECT") {
+                                return {
+                                  ...prev,
+                                  [currentQuestion.id]: prevArr.includes(opt.id)
+                                    ? prevArr.filter((x) => x !== opt.id)
+                                    : [...prevArr, opt.id],
+                                };
+                              }
+                              return { ...prev, [currentQuestion.id]: [opt.id] };
+                            });
+                          }}
+                          className={`flex min-h-[44px] w-full items-center rounded-lg border px-4 py-2 text-left text-xs ${
+                            isSel
+                              ? "border-[var(--crr-primary)] bg-[var(--crr-primary-soft)] font-semibold text-[var(--crr-primary)]"
+                              : "border-[var(--crr-border)] bg-[var(--crr-bg-canvas)]"
+                          }`}
+                        >
+                          {opt.id}. {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex justify-between pt-2">
+                  <button
+                    type="button"
+                    disabled={activeQuestionIdx === 0}
+                    onClick={() => setActiveQuestionIdx((i) => Math.max(0, i - 1))}
+                    className="rounded-lg border border-[var(--crr-border)] px-4 py-2 text-xs font-semibold disabled:opacity-40"
+                  >
+                    ← Previous
+                  </button>
+                  {activeQuestionIdx < quiz.questions.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveQuestionIdx((i) => i + 1)}
+                      className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white"
+                    >
+                      Save &amp; Next →
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void submitQuiz()}
+                      className="rounded-lg bg-emerald-600 px-5 py-2 text-xs font-semibold text-white"
+                    >
+                      Submit &amp; Auto-Grade
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="h-fit rounded-xl border border-[var(--crr-border)] bg-white p-5 space-y-3">
+                <p className="text-sm font-bold">Question Palette</p>
+                <div className="flex flex-wrap gap-2">
+                  {quiz.questions.map((q, idx) => {
+                    const answered =
+                      (selectedMulti[q.id]?.length ?? 0) > 0 || Boolean(shortTexts[q.id]?.trim());
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => setActiveQuestionIdx(idx)}
+                        className={`h-9 w-9 rounded-lg text-xs font-bold ${
+                          idx === activeQuestionIdx
+                            ? "bg-[var(--crr-primary)] text-white"
+                            : answered
+                              ? "bg-[var(--crr-success-bg)] text-[var(--crr-success)]"
+                              : "bg-[var(--crr-bg-canvas)] text-[var(--crr-text-muted)]"
+                        }`}
+                      >
+                        {idx + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void submitQuiz()}
+                  className="w-full rounded-lg bg-[var(--crr-primary)] py-2.5 text-xs font-semibold text-white"
+                >
+                  Submit Quiz Attempt
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {quizResult ? (
+            <div className="space-y-4 rounded-xl border border-[var(--crr-success)] bg-[var(--crr-success-bg)] p-6">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--crr-success)] px-3 py-1 text-xs font-semibold text-white">
+                <CheckCircle2 className="h-4 w-4" /> {quizResult.passed ? "PASSED" : "COMPLETED"}
+              </span>
+              <h2 className="text-xl font-bold">Final Score: {quizResult.score} / {quizResult.maxScore}</h2>
+              <div className="space-y-2">
+                {quizResult.review.map((r) => (
+                  <div key={r.questionId} className="rounded-lg bg-white p-3 text-xs">
+                    <p className="font-semibold">{r.prompt}</p>
+                    <p className="mt-1 text-[var(--crr-text-muted)]">{r.explanation}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "assignments" ? (
+        <div className="space-y-5">
+          <h1 className="text-xl font-bold">Assignments &amp; Released Grades</h1>
+          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 space-y-3">
+            <h2 className="text-base font-bold">Assignment 2: DP Lab Implementation</h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                value={uploadName}
+                onChange={(e) => setUploadName(e.target.value)}
+                className="rounded-lg border border-[var(--crr-border)] px-3 py-2 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => void submitAssignment()}
+                className="min-h-[40px] rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white"
+              >
+                Submit New Version
+              </button>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {submissions.map((s) => (
+              <div key={s.id} className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+                <div className="flex justify-between font-bold">
+                  <span>{s.fileName} (v{s.version})</span>
+                  <span className="text-[var(--crr-primary)]">{s.status} · {s.receiptCode}</span>
+                </div>
+                {s.feedback ? (
+                  <p className="mt-1 text-[var(--crr-text-secondary)]">Score: {s.score}/{s.maxMarks} — {s.feedback}</p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "certificates" ? (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-xl font-bold">My Verified Certificates</h1>
+            <button
+              type="button"
+              onClick={() => void claimCertificate("course-cs301")}
+              className="min-h-[40px] rounded-lg border border-[var(--crr-border)] bg-white px-3.5 py-2 text-xs font-semibold hover:border-[var(--crr-primary)]"
+            >
+              Verify / Claim CS301 Certificate
+            </button>
+          </div>
+          {certs.map((cert) => (
+            <div key={cert.verificationCode} className="rounded-2xl border-2 border-[var(--crr-gold)] bg-white p-6 text-center">
+              <Image src="/images/crr-logo.png" alt="CRR Crest" width={56} height={56} className="mx-auto h-14 w-14 object-contain" />
+              <h2 className="mt-2 text-lg font-bold text-[var(--crr-secondary)]">{cert.studentName} ({cert.rollNo})</h2>
+              <p className="mt-1 text-xs text-[var(--crr-text-secondary)]">{cert.courseCode}: {cert.courseTitle}</p>
+              <Link href={`/verify/${cert.verificationCode}`} className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
+                <Download className="h-3.5 w-3.5" /> Verify {cert.verificationCode}
+              </Link>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "notifications" ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-xl font-bold">
+              Notifications Center ({notifications.filter((n) => !n.read).length} Unread)
+            </h1>
+            <button
+              type="button"
+              onClick={() => void markAllNotificationsRead()}
+              className="rounded-lg border border-[var(--crr-border)] bg-white px-3.5 py-2 text-xs font-semibold"
+            >
+              Mark All as Read
+            </button>
+          </div>
+          {notifications.map((n) => (
+            <div key={n.id} className={`rounded-xl border border-[var(--crr-border)] p-4 text-xs ${n.read ? "bg-white" : "bg-[var(--crr-primary-soft)]"}`}>
+              <div className="flex justify-between">
+                <span className="font-semibold text-[var(--crr-primary)]">{n.tag}</span>
+                <span className="text-[var(--crr-text-muted)]">{n.timeLabel}</span>
+              </div>
+              <p className="mt-1 font-medium">{n.message}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {!selectedCourse && activeNav === "profile" ? (
+        <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs space-y-3">
+          <span className="inline-block rounded-full bg-[var(--crr-accent-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--crr-accent)]">
+            INSTITUTION SYNCED · READ-ONLY IDENTITY
+          </span>
+          <h1 className="text-xl font-bold">Student Profile &amp; Preferences</h1>
+          <p className="font-semibold">{studentName} · {studentMeta}</p>
+          <p>{studentEmail || "Account verified"} · JNTUK R23</p>
+          <label className="flex items-center gap-2 pt-1">
+            <input type="checkbox" checked={emailDigest} onChange={(e) => setEmailDigest(e.target.checked)} />
+            <span>Receive email digests for assignment grades &amp; new courses</span>
+          </label>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void revokeOtherSessions()}
+              className="rounded-lg border border-[var(--crr-border)] px-4 py-2 font-semibold"
+            >
+              Revoke Active Sessions
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await fetch("/api/v1/auth/logout", { method: "POST" });
+                router.push("/");
+              }}
+              className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </AppShell>
+  );
+}

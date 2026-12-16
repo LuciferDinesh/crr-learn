@@ -1,0 +1,55 @@
+@import url("https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700&family=Poppins:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+:root {
+  --font-montserrat: "Montserrat";
+  --font-poppins: "Poppins";
+
+  /* Official Sir C. R. Reddy College of Engineering Palette (sircrrengg.ac.in) */
+  --crr-primary: #ec5d0e;
+  --crr-primary-dark: #c44c0b;
+  --crr-primary-soft: #fff4ed;
+  --crr-secondary: #2c3e50;
+  --crr-secondary-dark: #1a252f;
+  --crr-accent: #3498db;
+  --crr-accent-soft: #ebf6fc;
+  --crr-gold: #f4b41a;
+  --crr-gold-soft: #fef9e7;
+
+  /* Semantic Surfaces & Text */
+  --crr-bg-canvas: #f8f9fa;
+  --crr-bg-surface: #ffffff;
+  --crr-bg-subtle: #f1f3f5;
+  --crr-text-primary: #212529;
+  --crr-text-secondary: #334155;
+  --crr-text-muted: #64748b;
+  --crr-text-on-dark: #ffffff;
+  --crr-border: #e2e8f0;
+  --crr-border-strong: #cbd5e1;
+
+  /* Status */
+  --crr-success: #16a34a;
+  --crr-success-bg: #dcfce7;
+  --crr-warning: #d97706;
+  --crr-warning-bg: #fef3c7;
+  --crr-error: #dc2626;
+  --crr-error-bg: #fee2e2;
+}
+
+@layer base {
+  body {
+    background-color: var(--crr-bg-canvas);
+    color: var(--crr-text-primary);
+    font-family: var(--font-poppins), "Poppins", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-montserrat), "Montserrat", system-ui, sans-serif;
+  }
+}

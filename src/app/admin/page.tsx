@@ -1,0 +1,757 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { AppShell, type NavItem } from "@/components/AppShell";
+import { type CRRCourse } from "@/data/crr-demo-store";
+import {
+  Shield,
+  Users,
+  Building2,
+  CheckSquare,
+  BookOpen,
+  FileSpreadsheet,
+  Activity,
+  Settings,
+  CheckCircle2,
+  Download,
+  UserPlus,
+  LogOut,
+  Award,
+  Archive,
+} from "lucide-react";
+
+const ADMIN_NAV: NavItem[] = [
+  { id: "overview", label: "Overview", icon: <Shield className="h-4 w-4" /> },
+  { id: "users", label: "Users & Roles", icon: <Users className="h-4 w-4" /> },
+  { id: "departments", label: "Depts & Categories", icon: <Building2 className="h-4 w-4" /> },
+  { id: "approvals", label: "Course Approvals", icon: <CheckSquare className="h-4 w-4" /> },
+  { id: "catalog", label: "Catalog & Lifecycle", icon: <BookOpen className="h-4 w-4" /> },
+  { id: "reports", label: "Reports & Certs", icon: <FileSpreadsheet className="h-4 w-4" /> },
+  { id: "audit", label: "Audit Logs", icon: <Activity className="h-4 w-4" /> },
+  { id: "settings", label: "Platform Settings", icon: <Settings className="h-4 w-4" /> },
+];
+
+const MOBILE_TABS: NavItem[] = [
+  { id: "overview", label: "Overview", icon: <Shield className="h-4 w-4" /> },
+  { id: "users", label: "Users", icon: <Users className="h-4 w-4" /> },
+  { id: "approvals", label: "Approve", icon: <CheckSquare className="h-4 w-4" /> },
+  { id: "reports", label: "Reports", icon: <FileSpreadsheet className="h-4 w-4" /> },
+  { id: "audit", label: "Audit", icon: <Activity className="h-4 w-4" /> },
+];
+
+interface ManagedUser {
+  id: string;
+  fullName: string;
+  email: string;
+  rollOrEmpId: string;
+  role: string;
+  departmentCode: string;
+  mfaEnabled: boolean;
+  activeSessionCount?: number;
+}
+
+interface DepartmentItem {
+  code: string;
+  name: string;
+  nba: boolean;
+  coursesCount: number;
+  studentsCount: number;
+}
+
+interface CategoryItem {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+interface CertificateRow {
+  verificationCode: string;
+  studentName: string;
+  rollNo: string;
+  courseCode: string;
+  courseTitle: string;
+  issuedAt: string;
+  status: string;
+}
+
+interface PlatformSettingsState {
+  requireAdminApproval: boolean;
+  videoProvider: "CRR Native Stream" | "Mux" | "Cloudflare Stream";
+  signedPlaybackTtlMinutes: number;
+  retentionAcademicYears: number;
+  certificateSignatory: string;
+}
+
+interface AuditRow {
+  action: string;
+  resource: string;
+  resourceId?: string;
+  outcome: string;
+  requestId: string;
+  timestamp: string;
+}
+
+export default function AdminConsolePage() {
+  const [activeNav, setActiveNav] = useState("overview");
+  const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [courses, setCourses] = useState<CRRCourse[]>([]);
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [certificates, setCertificates] = useState<CertificateRow[]>([]);
+  const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
+  const [settings, setSettings] = useState<PlatformSettingsState>({
+    requireAdminApproval: true,
+    videoProvider: "CRR Native Stream",
+    signedPlaybackTtlMinutes: 15,
+    retentionAcademicYears: 5,
+    certificateSignatory: "Principal, Sir C. R. Reddy College of Engineering",
+  });
+
+  const [adminName, setAdminName] = useState("College Admin");
+  const adminMeta = "Principal / College Admin";
+  const [reviewOutcome, setReviewOutcome] = useState<string | null>(null);
+  const [cohortDept, setCohortDept] = useState("CSE");
+  const [cohortCourseId, setCohortCourseId] = useState("course-cs301");
+
+  // Invite user & CSV importer
+  const [inviteName, setInviteName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRoll, setInviteRoll] = useState("");
+  const [inviteRole, setInviteRole] = useState<"STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN">("STUDENT");
+  const [inviteDept, setInviteDept] = useState("CSE");
+  const [csvRoster, setCsvRoster] = useState(
+    "regd number,name,mail id\n22B81A0545,A. Sai Kiran,saikiran@gmail.com\n22B81A4211,K. Divya Sree,divyasree@outlook.com",
+  );
+  const [csvDefaultDept, setCsvDefaultDept] = useState("CSE");
+  const [csvAutoEnroll, setCsvAutoEnroll] = useState(true);
+
+  // Category & Certificate Revocation
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
+
+  const refreshAdmin = useCallback(async () => {
+    const [uRes, cRes, dRes, certRes, aRes, sRes] = await Promise.all([
+      fetch("/api/v1/admin/users"),
+      fetch("/api/v1/teacher/courses"),
+      fetch("/api/v1/admin/departments"),
+      fetch("/api/v1/certificates"),
+      fetch("/api/v1/audit"),
+      fetch("/api/v1/admin/settings"),
+    ]);
+    if (uRes.ok) {
+      const u = (await uRes.json()) as { items: ManagedUser[] };
+      setUsers(u.items);
+    }
+    if (cRes.ok) {
+      const c = (await cRes.json()) as { items: CRRCourse[] };
+      setCourses(c.items);
+    }
+    if (dRes.ok) {
+      const d = (await dRes.json()) as {
+        departments: DepartmentItem[];
+        categories: CategoryItem[];
+      };
+      setDepartments(d.departments);
+      setCategories(d.categories);
+    }
+    if (certRes.ok) {
+      const cert = (await certRes.json()) as { items: CertificateRow[] };
+      setCertificates(cert.items);
+    }
+    if (aRes.ok) {
+      const a = (await aRes.json()) as { items: AuditRow[] };
+      setAuditRows(a.items);
+    }
+    if (sRes.ok) {
+      const s = (await sRes.json()) as { settings: PlatformSettingsState };
+      setSettings(s.settings);
+    }
+  }, []);
+
+  useEffect(() => {
+    async function init() {
+      const meRes = await fetch("/api/v1/me");
+      if (meRes.ok) {
+        const m = (await meRes.json()) as {
+          actor?: { fullName?: string };
+        };
+        if (m.actor?.fullName) setAdminName(m.actor.fullName);
+      }
+      await refreshAdmin();
+    }
+    void init();
+  }, [refreshAdmin]);
+
+  async function inviteUser() {
+    if (!inviteName.trim() || !inviteEmail.trim() || !inviteRoll.trim()) return;
+    const res = await fetch("/api/v1/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fullName: inviteName.trim(),
+        email: inviteEmail.trim(),
+        rollOrEmpId: inviteRoll.trim(),
+        role: inviteRole,
+        departmentCode: inviteDept,
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setInviteName("");
+      setInviteEmail("");
+      setInviteRoll("");
+      setReviewOutcome(`Provisioned ${inviteRole} account (${inviteEmail}) and audited.`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Invite failed");
+    }
+  }
+
+  async function importCsvRoster() {
+    const res = await fetch("/api/v1/admin/users/import-csv", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        csvText: csvRoster,
+        defaultDepartmentCode: csvDefaultDept,
+        autoEnrollDeptCourses: csvAutoEnroll,
+      }),
+    });
+    const data = (await res.json()) as {
+      createdCount?: number;
+      updatedCount?: number;
+      errors?: Array<{ line: number; reason: string }>;
+      error?: string;
+    };
+    if (res.ok) {
+      setReviewOutcome(
+        `CSV import complete: ${data.createdCount ?? 0} created, ${data.updatedCount ?? 0} updated (password = regd number).${
+          data.errors?.length ? ` ${data.errors.length} row(s) skipped.` : ""
+        }`,
+      );
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "CSV import failed");
+    }
+  }
+
+  async function revokeUserSessions(userId: string, fullName: string) {
+    const res = await fetch("/api/v1/auth/revoke-sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId }),
+    });
+    if (res.ok) {
+      setReviewOutcome(`Revoked all active tokens/sessions for ${fullName} (audited).`);
+      await refreshAdmin();
+    }
+  }
+
+  async function updateUserRole(userId: string, role: string, departmentCode: string) {
+    const res = await fetch("/api/v1/admin/users", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, role, departmentCode }),
+    });
+    if (res.ok) {
+      setReviewOutcome(`Updated role for ${userId} → ${role} (audited).`);
+      await refreshAdmin();
+    }
+  }
+
+  async function createCategory() {
+    if (!newCategoryName.trim()) return;
+    const res = await fetch("/api/v1/admin/departments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newCategoryName.trim() }),
+    });
+    if (res.ok) {
+      setNewCategoryName("");
+      setReviewOutcome("Added new institutional course category.");
+      await refreshAdmin();
+    }
+  }
+
+  async function submitCourseDecision(
+    courseId: string,
+    decision: "APPROVE" | "REQUEST_CHANGES" | "REJECT",
+  ) {
+    const res = await fetch("/api/v1/admin/courses/review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        courseId,
+        decision,
+        reason: "Reviewed against JNTUK R23 syllabus and video readiness gate.",
+      }),
+    });
+    const data = (await res.json()) as {
+      decision?: string;
+      status?: string;
+      requestId?: string;
+      error?: string;
+    };
+    if (res.ok) {
+      setReviewOutcome(`Decision ${data.decision} → Status ${data.status} (req: ${data.requestId}).`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Review failed");
+    }
+  }
+
+  async function updateCourseLifecycle(courseId: string, status: "PUBLISHED" | "DRAFT" | "ARCHIVED") {
+    const res = await fetch("/api/v1/admin/courses", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId, status }),
+    });
+    if (res.ok) {
+      setReviewOutcome(`Course ${courseId} transitioned to ${status}.`);
+      await refreshAdmin();
+    }
+  }
+
+  async function enrollCohort() {
+    const res = await fetch("/api/v1/admin/enrollments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        courseId: cohortCourseId,
+        departmentCode: cohortDept,
+        enrollmentType: "MANDATORY",
+      }),
+    });
+    const data = (await res.json()) as { enrolledStudents?: number; error?: string };
+    if (res.ok) {
+      setReviewOutcome(
+        `Bulk enrolled ${data.enrolledStudents ?? 0} ${cohortDept} student(s) into ${cohortCourseId} (audited).`,
+      );
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Cohort enrollment failed");
+    }
+  }
+
+  async function revokeCertificate(verificationCode: string) {
+    const reason = revokeReasons[verificationCode] || "Academic misconduct or grade revision";
+    const res = await fetch("/api/v1/certificates", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ verificationCode, reason }),
+    });
+    if (res.ok) {
+      setReviewOutcome(`Certificate ${verificationCode} marked REVOKED (audited).`);
+      await refreshAdmin();
+    }
+  }
+
+  async function savePlatformSettings() {
+    const res = await fetch("/api/v1/admin/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    });
+    if (res.ok) {
+      setReviewOutcome("Platform governance settings saved and audited.");
+      await refreshAdmin();
+    }
+  }
+
+  const pendingCourses = courses.filter((c) => c.status === "IN_REVIEW");
+
+  return (
+    <AppShell
+      roleLabel="COLLEGE ADMIN"
+      userName={adminName}
+      userMeta={adminMeta}
+      navItems={ADMIN_NAV}
+      activeNav={activeNav}
+      onSelectNav={(id) => {
+        setReviewOutcome(null);
+        setActiveNav(id);
+      }}
+      mobileTabs={MOBILE_TABS}
+    >
+      {reviewOutcome ? (
+        <div className="mb-4 flex items-center gap-1.5 rounded-xl border border-[var(--crr-success)] bg-[var(--crr-success-bg)] px-4 py-2.5 text-xs font-semibold text-[var(--crr-success)]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" /> {reviewOutcome}
+        </div>
+      ) : null}
+
+      {activeNav === "overview" ? (
+        <div className="space-y-6">
+          <h1 className="text-xl font-bold sm:text-2xl">
+            Sir C. R. Reddy College of Engineering — Admin Overview
+          </h1>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+            {[
+              ["TOTAL ACCOUNTS", `${users.length} Active`, "Institutional Roster"],
+              ["PUBLISHED", `${courses.filter((c) => c.status === "PUBLISHED").length}`, "Live in Catalog"],
+              ["IN REVIEW", `${pendingCourses.length}`, "Pending Approval"],
+              ["CERTIFICATES", `${certificates.filter((c) => c.status === "VALID").length}`, "Valid Issued"],
+            ].map(([l, v, s]) => (
+              <div key={l} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
+                <p className="text-[10px] font-semibold text-[var(--crr-text-muted)]">{l}</p>
+                <p className="mt-1 text-xl font-bold text-[var(--crr-secondary)]">{v}</p>
+                <p className="text-[11px] font-medium text-[var(--crr-primary)]">{s}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {activeNav === "users" ? (
+        <div className="space-y-5">
+          <h1 className="text-xl font-bold">Users, Bulk Import &amp; Session Governance</h1>
+
+          <div className="grid gap-4 text-xs sm:grid-cols-2">
+            <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
+              <p className="flex items-center gap-1.5 text-sm font-bold">
+                <UserPlus className="h-4 w-4 text-[var(--crr-primary)]" /> Invite Individual User
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-[var(--crr-border)] p-2" />
+                <input value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="student@gmail.com (any mail)" className="rounded-lg border border-[var(--crr-border)] p-2" />
+                <input value={inviteRoll} onChange={(e) => setInviteRoll(e.target.value)} placeholder="Roll / Emp ID" className="rounded-lg border border-[var(--crr-border)] p-2" />
+                <div className="grid grid-cols-2 gap-2">
+                  <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as typeof inviteRole)} className="rounded-lg border border-[var(--crr-border)] p-2">
+                    <option value="STUDENT">STUDENT</option>
+                    <option value="TEACHER">TEACHER</option>
+                    <option value="COORDINATOR">COORDINATOR</option>
+                    <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                  </select>
+                  <select value={inviteDept} onChange={(e) => setInviteDept(e.target.value)} className="rounded-lg border border-[var(--crr-border)] p-2">
+                    {departments.map((d) => (
+                      <option key={d.code} value={d.code}>{d.code}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <button type="button" onClick={() => void inviteUser()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white">
+                Provision User Account
+              </button>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-bold">Bulk Student CSV Import (Any Email · Regd No = Password)</p>
+                <label className="cursor-pointer rounded-lg border border-[var(--crr-primary)] px-3 py-1 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]">
+                  Upload .csv File
+                  <input
+                    type="file"
+                    accept=".csv,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      void file.text().then((txt) => setCsvRoster(txt));
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+              <p className="text-[11px] text-[var(--crr-text-muted)]">
+                Columns: <code>regd number,name,mail id</code> (any email accepted; initial password = regd number)
+              </p>
+              <textarea value={csvRoster} onChange={(e) => setCsvRoster(e.target.value)} rows={3} className="w-full rounded-lg border border-[var(--crr-border)] p-2 font-mono text-[11px]" />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <select value={csvDefaultDept} onChange={(e) => setCsvDefaultDept(e.target.value)} aria-label="Fallback department" className="rounded-lg border border-[var(--crr-border)] p-1.5">
+                    {departments.map((d) => (
+                      <option key={d.code} value={d.code}>{d.code}</option>
+                    ))}
+                  </select>
+                  <label className="flex items-center gap-1.5 text-[11px]">
+                    <input type="checkbox" checked={csvAutoEnroll} onChange={(e) => setCsvAutoEnroll(e.target.checked)} />
+                    Auto-enroll dept courses
+                  </label>
+                </div>
+                <button type="button" onClick={() => void importCsvRoster()} className="rounded-lg bg-[var(--crr-secondary)] px-4 py-2 font-semibold text-white">
+                  Import CSV Students
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {users.map((u) => (
+            <div key={u.id} className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-sm font-bold">{u.fullName}</p>
+                <p className="text-xs text-[var(--crr-text-muted)]">{u.email} · {u.rollOrEmpId} · {u.departmentCode}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  aria-label={`Role for ${u.fullName}`}
+                  value={u.role}
+                  onChange={(e) => void updateUserRole(u.id, e.target.value, u.departmentCode)}
+                  className="rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-2.5 py-1.5 font-semibold"
+                >
+                  <option value="STUDENT">STUDENT</option>
+                  <option value="TEACHER">TEACHER</option>
+                  <option value="COORDINATOR">COORDINATOR</option>
+                  <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void revokeUserSessions(u.id, u.fullName)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
+                >
+                  <LogOut className="h-3 w-3" /> Revoke Sessions ({u.activeSessionCount ?? 0})
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {activeNav === "departments" ? (
+        <div className="space-y-5">
+          <h1 className="text-xl font-bold">Departments (JNTUK R23) &amp; Categories</h1>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {departments.map((d) => (
+              <div key={d.code} className="rounded-xl border border-[var(--crr-border)] bg-white p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold">{d.code} — {d.name}</span>
+                  {d.nba ? (
+                    <span className="rounded-full bg-[var(--crr-success-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crr-success)]">NBA</span>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-xs text-[var(--crr-text-muted)]">{d.coursesCount} Courses · {d.studentsCount} Students</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
+            <p className="text-sm font-bold">Institutional Course Categories</p>
+            <div className="flex flex-wrap gap-2">
+              <input value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="e.g., Campus Placement Prep" className="flex-1 rounded-lg border border-[var(--crr-border)] px-3 py-2" />
+              <button type="button" onClick={() => void createCategory()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white">
+                + Add Category
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {categories.map((cat) => (
+                <span key={cat.id} className="rounded-full border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-3 py-1 font-semibold">
+                  {cat.name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {activeNav === "approvals" ? (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold">Course Review &amp; Approval Queue</h1>
+          {pendingCourses.length === 0 ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-6 text-xs text-[var(--crr-text-muted)]">
+              No courses currently pending approval.
+            </div>
+          ) : (
+            pendingCourses.map((c) => (
+              <div key={c.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-5">
+                <span className="rounded-full bg-[var(--crr-warning-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--crr-warning)]">
+                  IN REVIEW · {c.departmentCode}
+                </span>
+                <h2 className="text-lg font-bold">{c.code}: {c.title}</h2>
+                <p className="text-xs text-[var(--crr-text-secondary)]">Instructor: {c.instructorName} · {c.lessons.length} Lessons</p>
+                <div className="flex flex-wrap gap-2.5 pt-2">
+                  <button type="button" onClick={() => void submitCourseDecision(c.id, "APPROVE")} className="min-h-[44px] rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
+                    ✓ Approve &amp; Publish
+                  </button>
+                  <button type="button" onClick={() => void submitCourseDecision(c.id, "REQUEST_CHANGES")} className="min-h-[44px] rounded-lg border border-[var(--crr-border)] bg-white px-4 py-2 text-xs font-semibold">
+                    Request Changes
+                  </button>
+                  <button type="button" onClick={() => void submitCourseDecision(c.id, "REJECT")} className="min-h-[44px] rounded-lg bg-[var(--crr-error)] px-4 py-2 text-xs font-semibold text-white">
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      {activeNav === "catalog" ? (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold">Institution Course Catalog &amp; Cohort Enrollment</h1>
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+            <span className="font-bold">Mandatory Cohort Enroll:</span>
+            <select value={cohortDept} onChange={(e) => setCohortDept(e.target.value)} className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
+              {departments.map((d) => (
+                <option key={d.code} value={d.code}>{d.code}</option>
+              ))}
+            </select>
+            <select value={cohortCourseId} onChange={(e) => setCohortCourseId(e.target.value)} className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
+              {courses.filter((c) => c.status === "PUBLISHED").map((c) => (
+                <option key={c.id} value={c.id}>{c.code}: {c.title}</option>
+              ))}
+            </select>
+            <button type="button" onClick={() => void enrollCohort()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-1.5 font-semibold text-white">
+              + Enroll Cohort
+            </button>
+          </div>
+          {courses.map((c) => (
+            <div key={c.id} className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-sm font-bold">{c.code}: {c.title} ({c.departmentCode})</p>
+                <p className="text-xs text-[var(--crr-text-muted)]">{c.instructorName} · {c.enrolledCount} Enrolled</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-[var(--crr-bg-canvas)] px-3 py-1 font-semibold">{c.status}</span>
+                {c.status === "PUBLISHED" ? (
+                  <>
+                    <button type="button" onClick={() => void updateCourseLifecycle(c.id, "DRAFT")} className="rounded-lg border border-[var(--crr-border)] px-3 py-1.5 font-semibold">
+                      Unpublish
+                    </button>
+                    <button type="button" onClick={() => void updateCourseLifecycle(c.id, "ARCHIVED")} className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-3 py-1.5 font-semibold text-[var(--crr-error)]">
+                      <Archive className="h-3 w-3" /> Archive
+                    </button>
+                  </>
+                ) : c.status === "ARCHIVED" || c.status === "DRAFT" ? (
+                  <button type="button" onClick={() => void updateCourseLifecycle(c.id, "PUBLISHED")} className="rounded-lg bg-[var(--crr-primary)] px-3 py-1.5 font-semibold text-white">
+                    Restore / Publish
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {activeNav === "reports" ? (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-xl font-bold">Department Reports &amp; Certificate Registry</h1>
+            <a href="/api/v1/reports?format=csv" className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-4 py-2 text-xs font-semibold text-white">
+              <Download className="h-3.5 w-3.5" /> Export CSV Report
+            </a>
+          </div>
+          <div className="space-y-2 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
+            <p><strong>CSE:</strong> 78% Avg Completion · 184 Certificates</p>
+            <p><strong>CSM &amp; CAD:</strong> 71% Avg Completion · 92 Certificates</p>
+            <p><strong>ECE &amp; EEE:</strong> 69% Avg Completion · 110 Certificates</p>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
+            <p className="flex items-center gap-1.5 text-sm font-bold">
+              <Award className="h-4 w-4 text-[var(--crr-primary)]" /> Institutional Certificate Registry &amp; Revocation
+            </p>
+            {certificates.map((cert) => (
+              <div key={cert.verificationCode} className="flex flex-col justify-between gap-2 rounded-lg border border-[var(--crr-border)] p-3 sm:flex-row sm:items-center">
+                <div>
+                  <p className="font-bold">{cert.verificationCode} · {cert.courseCode}</p>
+                  <p className="text-[var(--crr-text-muted)]">{cert.studentName} ({cert.rollNo}) · Issued {cert.issuedAt}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`rounded-full px-2.5 py-0.5 font-semibold ${cert.status === "VALID" ? "bg-[var(--crr-success-bg)] text-[var(--crr-success)]" : "bg-[var(--crr-warning-bg)] text-[var(--crr-error)]"}`}>
+                    {cert.status}
+                  </span>
+                  {cert.status === "VALID" ? (
+                    <>
+                      <input
+                        value={revokeReasons[cert.verificationCode] ?? ""}
+                        onChange={(e) => setRevokeReasons((prev) => ({ ...prev, [cert.verificationCode]: e.target.value }))}
+                        placeholder="Revocation reason"
+                        className="rounded border border-[var(--crr-border)] px-2 py-1"
+                      />
+                      <button type="button" onClick={() => void revokeCertificate(cert.verificationCode)} className="rounded bg-[var(--crr-error)] px-3 py-1 font-semibold text-white">
+                        Revoke
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {activeNav === "audit" || activeNav === "notifications" ? (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold">Immutable Audit &amp; Security Events</h1>
+          <div className="rounded-xl border border-[var(--crr-accent)] bg-[var(--crr-accent-soft)] p-3.5 text-xs text-[var(--crr-secondary)]">
+            🔒 Audit logs never record passwords, signed playback URLs, tokens, or quiz answer keys.
+          </div>
+          {auditRows.length === 0 ? (
+            <div className="rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs text-[var(--crr-text-muted)]">
+              No session audit events recorded yet. Approve a course or update a user role to see live entries.
+            </div>
+          ) : (
+            auditRows.map((ev) => (
+              <div key={ev.requestId} className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs">
+                <p className="font-bold">{ev.action} · {ev.resource} ({ev.outcome})</p>
+                <p className="text-[var(--crr-text-muted)]">{ev.timestamp} · req: {ev.requestId}</p>
+              </div>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      {activeNav === "settings" ? (
+        <div className="space-y-4 rounded-xl border border-[var(--crr-border)] bg-white p-5 text-xs">
+          <h1 className="text-xl font-bold">Platform Governance Settings</h1>
+          <label className="flex items-center gap-2 font-semibold">
+            <input
+              type="checkbox"
+              checked={settings.requireAdminApproval}
+              onChange={(e) => setSettings((prev) => ({ ...prev, requireAdminApproval: e.target.checked }))}
+            />
+            Require Admin Approval before Courses are Published
+          </label>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block font-semibold">Video Provider</label>
+              <select
+                value={settings.videoProvider}
+                onChange={(e) => setSettings((prev) => ({ ...prev, videoProvider: e.target.value as PlatformSettingsState["videoProvider"] }))}
+                className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+              >
+                <option value="CRR Native Stream">CRR Native Stream (Self-Hosted · No Account)</option>
+                <option value="Mux">Mux (Adaptive HLS)</option>
+                <option value="Cloudflare Stream">Cloudflare Stream</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold">Signed Playback TTL (mins)</label>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                value={settings.signedPlaybackTtlMinutes}
+                onChange={(e) => setSettings((prev) => ({ ...prev, signedPlaybackTtlMinutes: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold">Retention Policy (Academic Years)</label>
+              <input
+                type="number"
+                min={1}
+                max={15}
+                value={settings.retentionAcademicYears}
+                onChange={(e) => setSettings((prev) => ({ ...prev, retentionAcademicYears: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold">Certificate Signatory</label>
+            <input
+              value={settings.certificateSignatory}
+              onChange={(e) => setSettings((prev) => ({ ...prev, certificateSignatory: e.target.value }))}
+              className="w-full rounded-lg border border-[var(--crr-border)] p-2"
+            />
+          </div>
+          <p className="text-[var(--crr-text-muted)]">
+            <strong>Excluded Modules:</strong> Attendance &amp; Timetable remain disabled per LMS product boundary.
+          </p>
+          <button type="button" onClick={() => void savePlatformSettings()} className="rounded-lg bg-[var(--crr-primary)] px-5 py-2.5 font-semibold text-white">
+            Save Platform Settings
+          </button>
+        </div>
+      ) : null}
+    </AppShell>
+  );
+}
