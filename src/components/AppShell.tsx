@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Bell, Search, LogOut } from "lucide-react";
+import { Footer } from "./Footer";
 
 export interface NavItem {
   id: string;
@@ -146,9 +147,12 @@ export function AppShell({
         </aside>
 
         {/* Content Viewport */}
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
-          {children}
-        </main>
+        <div className="flex flex-1 flex-col">
+          <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
+            {children}
+          </main>
+          <Footer />
+        </div>
       </div>
 
       {/* Mobile Bottom Navigation (390px-friendly 44px+ touch targets) */}

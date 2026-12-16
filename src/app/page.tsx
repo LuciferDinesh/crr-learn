@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { CRR_INSTITUTION } from "@/data/crr-demo-store";
+import { Footer } from "@/components/Footer";
 import { ArrowRight, CheckCircle2, AlertCircle } from "lucide-react";
 
 export default function SignInPage() {
@@ -253,6 +254,9 @@ export default function SignInPage() {
               </div>
             </div>
           )}
+        </div>
+        <div className="w-full max-w-md">
+          <Footer compact />
         </div>
       </main>
     </div>
