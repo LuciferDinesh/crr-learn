@@ -5,6 +5,7 @@ import { getServerActor } from "@/lib/auth";
 import { hasAnyRole } from "@/lib/rbac";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
 
 const settingsSchema = z.object({
@@ -20,6 +21,8 @@ export async function GET() {
   if (!hasAnyRole(actor, ["COLLEGE_ADMIN", "SUPER_ADMIN"])) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
+  await ensureFallbackStateLoaded();
 
   if (isDatabaseConfigured()) {
     try {
@@ -56,6 +59,8 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Invalid settings payload", requestId }, { status: 400 });
   }
 
+  await ensureFallbackStateLoaded(true);
+
   lmsStore.settings = { ...lmsStore.settings, ...parsed.data };
 
   if (isDatabaseConfigured()) {
@@ -80,6 +85,8 @@ export async function PATCH(req: Request) {
     outcome: "SUCCESS",
     requestId,
   });
+
+  await saveFallbackState();
 
   return NextResponse.json({ requestId, settings: lmsStore.settings });
 }

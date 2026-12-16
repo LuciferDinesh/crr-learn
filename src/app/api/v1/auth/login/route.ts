@@ -4,6 +4,7 @@ import { AUTH_SESSION_COOKIE } from "@/lib/auth";
 import { lmsStore } from "@/lib/lms-service";
 import { verifyPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { signSessionToken } from "@/lib/session";
 import { loginSchema } from "@/lib/validation";
 import { checkRateLimitAsync } from "@/lib/rate-limit";
@@ -29,11 +30,11 @@ export async function POST(req: Request) {
     );
   }
 
-  let user = lmsStore.users.find(
-    (u) => u.email.toLowerCase() === parsed.data.email.toLowerCase(),
-  );
+  await ensureFallbackStateLoaded(true);
 
-  if (!user && isDatabaseConfigured()) {
+  let user: (typeof lmsStore.users)[number] | undefined;
+
+  if (isDatabaseConfigured()) {
     try {
       const dbUser = await getPrisma().user.findUnique({
         where: { email: parsed.data.email.toLowerCase() },
@@ -50,15 +51,27 @@ export async function POST(req: Request) {
           departmentCode: dbUser.department?.code ?? "CSE",
           mfaEnabled: dbUser.mfaEnabled,
           passwordHash: dbUser.passwordHash,
-          activeSessionIds: [],
+          activeSessionIds: [] as string[],
           emailDigestEnabled: true,
         };
-        lmsStore.users.push(hydrated);
+        const existingIdx = lmsStore.users.findIndex((u) => u.id === dbUser.id);
+        if (existingIdx >= 0) {
+          hydrated.activeSessionIds = lmsStore.users[existingIdx]?.activeSessionIds ?? [];
+          lmsStore.users[existingIdx] = hydrated;
+        } else {
+          lmsStore.users.push(hydrated);
+        }
         user = hydrated;
       }
     } catch {
       // Fallback safely to in-memory store when DB is not migrated yet
     }
+  }
+
+  if (!user) {
+    user = lmsStore.users.find(
+      (u) => u.email.toLowerCase() === parsed.data.email.toLowerCase(),
+    );
   }
 
   if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
@@ -75,6 +88,7 @@ export async function POST(req: Request) {
 
   const signed = signSessionToken(user.id, user.role);
   user.activeSessionIds.push(signed.sid);
+  await saveFallbackState();
 
   recordAuditEvent({
     actorId: user.id,

@@ -7,6 +7,7 @@ import { adminUserUpdateSchema, deptCodeEnum } from "@/lib/validation";
 import { lmsStore } from "@/lib/lms-service";
 import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
 
 const createUserSchema = z.object({
@@ -29,6 +30,8 @@ export async function GET() {
   if (!hasAnyRole(actor, ["COLLEGE_ADMIN", "SUPER_ADMIN"])) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
+  await ensureFallbackStateLoaded(true);
 
   if (isDatabaseConfigured()) {
     try {
@@ -82,6 +85,8 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+
+  await ensureFallbackStateLoaded(true);
 
   const initialPassword = parsed.data.password && parsed.data.password.length >= 6 ? parsed.data.password : "CrrTemp@2026";
   const tempHash = hashPassword(initialPassword);
@@ -152,6 +157,7 @@ export async function POST(req: Request) {
     emailDigestEnabled: true,
   };
   lmsStore.users.push(user);
+  await saveFallbackState();
 
   recordAuditEvent({
     actorId: actor.userId,
@@ -200,6 +206,8 @@ export async function PATCH(req: Request) {
   const normalizedEmail = email?.toLowerCase();
   const nextPasswordHash = newPassword ? hashPassword(newPassword) : undefined;
 
+  await ensureFallbackStateLoaded(true);
+
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
     const existingDb = await prisma.user.findUnique({
@@ -207,86 +215,90 @@ export async function PATCH(req: Request) {
       include: { roles: true, department: true },
     });
     if (!existingDb) {
-      return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
-    }
-    if (normalizedEmail && normalizedEmail !== existingDb.email.toLowerCase()) {
-      const emailOwner = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
-      });
-      if (emailOwner && emailOwner.id !== existingDb.id) {
-        return NextResponse.json({ error: "Email already registered", requestId }, { status: 409 });
+      const userCount = await prisma.user.count().catch(() => -1);
+      if (userCount !== 0) {
+        return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
       }
-    }
+    } else {
+      if (normalizedEmail && normalizedEmail !== existingDb.email.toLowerCase()) {
+        const emailOwner = await prisma.user.findUnique({
+          where: { email: normalizedEmail },
+        });
+        if (emailOwner && emailOwner.id !== existingDb.id) {
+          return NextResponse.json({ error: "Email already registered", requestId }, { status: 409 });
+        }
+      }
 
-    const effectiveDeptCode = departmentCode ?? existingDb.department?.code ?? "CSE";
-    const dept = departmentCode
-      ? await prisma.department.findUnique({ where: { code: departmentCode } })
-      : null;
-    const effectiveRole = role ?? (existingDb.roles[0]?.role ?? "STUDENT");
+      const effectiveDeptCode = departmentCode ?? existingDb.department?.code ?? "CSE";
+      const dept = departmentCode
+        ? await prisma.department.findUnique({ where: { code: departmentCode } })
+        : null;
+      const effectiveRole = role ?? (existingDb.roles[0]?.role ?? "STUDENT");
 
-    const updatedDb = await prisma.$transaction(async (tx) => {
-      const saved = await tx.user.update({
-        where: { id: existingDb.id },
-        data: {
-          ...(fullName !== undefined ? { fullName } : {}),
-          ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
-          ...(rollOrEmpId !== undefined ? { rollOrEmpId } : {}),
-          ...(nextPasswordHash !== undefined ? { passwordHash: nextPasswordHash } : {}),
-          ...(dept ? { departmentId: dept.id } : {}),
-        },
-      });
-      if (role !== undefined || dept) {
-        const targetDeptId = dept?.id ?? existingDb.departmentId ?? undefined;
-        await tx.userRole.deleteMany({ where: { userId: existingDb.id } });
-        await tx.userRole.create({
+      const updatedDb = await prisma.$transaction(async (tx) => {
+        const saved = await tx.user.update({
+          where: { id: existingDb.id },
           data: {
-            userId: existingDb.id,
-            role: effectiveRole,
-            ...(targetDeptId ? { departmentId: targetDeptId } : {}),
+            ...(fullName !== undefined ? { fullName } : {}),
+            ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+            ...(rollOrEmpId !== undefined ? { rollOrEmpId } : {}),
+            ...(nextPasswordHash !== undefined ? { passwordHash: nextPasswordHash } : {}),
+            ...(dept ? { departmentId: dept.id } : {}),
           },
         });
+        if (role !== undefined || dept) {
+          const targetDeptId = dept?.id ?? existingDb.departmentId ?? undefined;
+          await tx.userRole.deleteMany({ where: { userId: existingDb.id } });
+          await tx.userRole.create({
+            data: {
+              userId: existingDb.id,
+              role: effectiveRole,
+              ...(targetDeptId ? { departmentId: targetDeptId } : {}),
+            },
+          });
+        }
+        return saved;
+      });
+
+      const cached = lmsStore.users.find((u) => u.id === existingDb.id);
+      if (cached) {
+        if (fullName !== undefined) cached.fullName = updatedDb.fullName;
+        if (normalizedEmail !== undefined) cached.email = updatedDb.email;
+        if (rollOrEmpId !== undefined) cached.rollOrEmpId = updatedDb.rollOrEmpId ?? cached.rollOrEmpId;
+        if (nextPasswordHash !== undefined) cached.passwordHash = nextPasswordHash;
+        if (role !== undefined) cached.role = effectiveRole as typeof cached.role;
+        if (departmentCode !== undefined) cached.departmentCode = effectiveDeptCode;
       }
-      return saved;
-    });
 
-    const cached = lmsStore.users.find((u) => u.id === existingDb.id);
-    if (cached) {
-      if (fullName !== undefined) cached.fullName = updatedDb.fullName;
-      if (normalizedEmail !== undefined) cached.email = updatedDb.email;
-      if (rollOrEmpId !== undefined) cached.rollOrEmpId = updatedDb.rollOrEmpId ?? cached.rollOrEmpId;
-      if (nextPasswordHash !== undefined) cached.passwordHash = nextPasswordHash;
-      if (role !== undefined) cached.role = effectiveRole as typeof cached.role;
-      if (departmentCode !== undefined) cached.departmentCode = effectiveDeptCode;
-    }
-
-    recordAuditEvent({
-      actorId: actor.userId,
-      action: nextPasswordHash ? "USER_CREDENTIAL_UPDATED" : "USER_PROFILE_UPDATED",
-      resource: "User",
-      resourceId: updatedDb.id,
-      outcome: "SUCCESS",
-      requestId,
-      safeMeta: {
-        nameUpdated: fullName !== undefined,
-        emailUpdated: normalizedEmail !== undefined,
+      recordAuditEvent({
+        actorId: actor.userId,
+        action: nextPasswordHash ? "USER_CREDENTIAL_UPDATED" : "USER_PROFILE_UPDATED",
+        resource: "User",
+        resourceId: updatedDb.id,
+        outcome: "SUCCESS",
+        requestId,
+        safeMeta: {
+          nameUpdated: fullName !== undefined,
+          emailUpdated: normalizedEmail !== undefined,
+          passwordUpdated: Boolean(nextPasswordHash),
+          role: effectiveRole,
+          department: effectiveDeptCode,
+        },
+      });
+      return NextResponse.json({
+        requestId,
         passwordUpdated: Boolean(nextPasswordHash),
-        role: effectiveRole,
-        department: effectiveDeptCode,
-      },
-    });
-    return NextResponse.json({
-      requestId,
-      passwordUpdated: Boolean(nextPasswordHash),
-      user: {
-        id: updatedDb.id,
-        fullName: updatedDb.fullName,
-        email: updatedDb.email,
-        rollOrEmpId: updatedDb.rollOrEmpId ?? "CRRE",
-        role: effectiveRole,
-        departmentCode: effectiveDeptCode,
-        mfaEnabled: updatedDb.mfaEnabled,
-      },
-    });
+        user: {
+          id: updatedDb.id,
+          fullName: updatedDb.fullName,
+          email: updatedDb.email,
+          rollOrEmpId: updatedDb.rollOrEmpId ?? "CRRE",
+          role: effectiveRole,
+          departmentCode: effectiveDeptCode,
+          mfaEnabled: updatedDb.mfaEnabled,
+        },
+      });
+    }
   }
 
   const target = lmsStore.users.find((u) => u.id === userId);
@@ -306,6 +318,7 @@ export async function PATCH(req: Request) {
   if (role !== undefined) target.role = role;
   if (departmentCode !== undefined) target.departmentCode = departmentCode;
   if (nextPasswordHash !== undefined) target.passwordHash = nextPasswordHash;
+  await saveFallbackState();
 
   recordAuditEvent({
     actorId: actor.userId,

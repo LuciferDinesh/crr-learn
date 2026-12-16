@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { get as getBlob, put as putBlob } from "@vercel/blob";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded } from "@/lib/fallback-state";
 import { persistNativeVideoReady } from "@/lib/repository";
 import { getServerActor } from "@/lib/auth";
 import {
@@ -167,6 +168,8 @@ export async function GET(
       },
     });
   }
+
+  await ensureFallbackStateLoaded();
 
   let media = lmsStore.nativeMedia.get(assetId);
   if (!media && isDatabaseConfigured()) {

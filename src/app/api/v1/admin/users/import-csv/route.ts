@@ -7,6 +7,7 @@ import { deptCodeEnum } from "@/lib/validation";
 import { enrollUserInCourse, inferDepartmentFromRegdNo, lmsStore } from "@/lib/lms-service";
 import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
 
 const importCsvSchema = z.object({
@@ -32,6 +33,8 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+
+  await ensureFallbackStateLoaded(true);
 
   const lines = parsed.data.csvText
     .split(/\r?\n/)
@@ -125,7 +128,7 @@ export async function POST(req: Request) {
         const deptRow = await prisma.department.findUnique({
           where: { code: departmentCode },
         });
-        await prisma.user.upsert({
+        const savedDb = await prisma.user.upsert({
           where: { email },
           update: {
             fullName: name,
@@ -143,6 +146,15 @@ export async function POST(req: Request) {
             roles: { create: [{ role: "STUDENT" }] },
           },
         });
+        const memUser = lmsStore.users.find((u) => u.id === userId);
+        if (memUser && memUser.id !== savedDb.id) {
+          const prevEnrolled = lmsStore.enrollments.get(memUser.id);
+          if (prevEnrolled) {
+            lmsStore.enrollments.delete(memUser.id);
+            lmsStore.enrollments.set(savedDb.id, prevEnrolled);
+          }
+          memUser.id = savedDb.id;
+        }
       } catch {
         // Non-blocking fallback when Postgres tables are not yet migrated
       }
@@ -154,6 +166,10 @@ export async function POST(req: Request) {
       email,
       departmentCode,
     });
+  }
+
+  if (createdCount + updatedCount > 0) {
+    await saveFallbackState();
   }
 
   recordAuditEvent({

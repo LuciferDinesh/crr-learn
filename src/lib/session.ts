@@ -66,6 +66,16 @@ export function isSessionRevoked(sid: string): boolean {
   return revokedSessionIds.has(sid);
 }
 
+export function exportRevokedSessionIds(): string[] {
+  return [...revokedSessionIds];
+}
+
+export function mergeRevokedSessionIds(ids: string[]): void {
+  for (const id of ids) {
+    if (id) revokedSessionIds.add(id);
+  }
+}
+
 export async function revokeSessionAsync(sid: string, ttlSeconds = 86400): Promise<void> {
   revokedSessionIds.add(sid);
   if (isRedisConfigured()) {

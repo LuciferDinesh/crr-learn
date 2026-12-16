@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getPrisma, isDatabaseConfigured } from "./db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "./fallback-state";
 import {
   addLessonToCourse,
   calculateCourseCompletion,
@@ -105,7 +106,9 @@ export async function listPublishedCatalog(
     });
 
     const mapped = rows.map(mapDbCourseToCrrCourse);
-    const search = q?.trim().toLowerCase();
+    await ensureFallbackStateLoaded();
+
+  const search = q?.trim().toLowerCase();
     return search
       ? mapped.filter(
           (c) =>
@@ -115,6 +118,8 @@ export async function listPublishedCatalog(
         )
       : mapped;
   }
+
+  await ensureFallbackStateLoaded();
 
   const search = q?.trim().toLowerCase();
   return lmsStore.courses.filter((c) => {
@@ -140,6 +145,7 @@ export async function getCourseRecord(courseId: string): Promise<CRRCourse | nul
     });
     return row ? mapDbCourseToCrrCourse(row) : null;
   }
+  await ensureFallbackStateLoaded();
   return lmsStore.courses.find((c) => c.id === courseId) ?? null;
 }
 
@@ -162,6 +168,8 @@ export async function listManagedCoursesRecord(actor: ActorContext): Promise<CRR
     });
     return rows.map(mapDbCourseToCrrCourse);
   }
+
+  await ensureFallbackStateLoaded();
 
   return hasAnyRole(actor, ["COLLEGE_ADMIN", "SUPER_ADMIN"])
     ? lmsStore.courses
@@ -214,6 +222,8 @@ export async function createCourseRecord(
     return { course: mapDbCourseToCrrCourse(row) };
   }
 
+  await ensureFallbackStateLoaded(true);
+
   const duplicate = lmsStore.courses.some(
     (c) => c.code.toUpperCase() === input.code.toUpperCase(),
   );
@@ -238,6 +248,7 @@ export async function createCourseRecord(
     lessons: [],
   };
   lmsStore.courses.unshift(created);
+  await saveFallbackState();
   return { course: created };
 }
 
@@ -261,9 +272,11 @@ export async function updateCourseStatusRecord(
     return mapDbCourseToCrrCourse(updated);
   }
 
+  await ensureFallbackStateLoaded(true);
   const course = lmsStore.courses.find((c) => c.id === courseId);
   if (!course) return null;
   course.status = status;
+  await saveFallbackState();
   return course;
 }
 
@@ -326,7 +339,10 @@ export async function addLessonRecord(
     };
   }
 
-  return addLessonToCourse(courseId, input);
+  await ensureFallbackStateLoaded(true);
+  const added = addLessonToCourse(courseId, input);
+  if (added) await saveFallbackState();
+  return added;
 }
 
 export async function updateCurriculumRecord(
@@ -385,6 +401,7 @@ export async function updateCurriculumRecord(
     return getCourseRecord(courseId);
   }
 
+  await ensureFallbackStateLoaded(true);
   if (payload.orderedLessonIds) {
     reorderCourseLessons(courseId, payload.orderedLessonIds);
   }
@@ -402,6 +419,7 @@ export async function updateCurriculumRecord(
       }
     }
   }
+  await saveFallbackState();
   return course;
 }
 
@@ -432,7 +450,9 @@ export async function enrollUserRecord(
     return rows.map((r) => r.courseId);
   }
 
+  await ensureFallbackStateLoaded(true);
   enrollUserInCourse(userId, courseId);
+  await saveFallbackState();
   return [...(lmsStore.enrollments.get(userId) ?? new Set<string>())];
 }
 
@@ -465,6 +485,7 @@ export async function cohortEnrollRecord(
     return count;
   }
 
+  await ensureFallbackStateLoaded(true);
   const targetStudents = lmsStore.users.filter(
     (u) => u.role === "STUDENT" && u.departmentCode === departmentCode,
   );
@@ -472,6 +493,7 @@ export async function cohortEnrollRecord(
   for (const stu of targetStudents) {
     if (enrollUserInCourse(stu.id, courseId)) enrolledCount += 1;
   }
+  if (enrolledCount > 0) await saveFallbackState();
   return enrolledCount;
 }
 
@@ -531,6 +553,7 @@ export async function saveLessonProgressRecord(
     return { completed, coursePercent };
   }
 
+  await ensureFallbackStateLoaded(true);
   const key = `${userId}:${lessonId}`;
   const prev = lmsStore.lessonProgress.get(key);
   const completed = completedInput ?? prev?.completed ?? false;
@@ -538,6 +561,7 @@ export async function saveLessonProgressRecord(
   const course = lmsStore.courses.find((c) => c.id === courseId);
   const lesson = course?.lessons.find((l) => l.id === lessonId);
   if (completed && lesson) lesson.completed = true;
+  await saveFallbackState();
   return { completed, coursePercent: calculateCourseCompletion(userId, courseId) };
 }
 
@@ -570,6 +594,7 @@ export async function persistNativeVideoReady(params: {
   const course = lmsStore.courses.find((c) => c.id === params.courseId);
   const lesson = course?.lessons.find((l) => l.id === params.lessonId);
   if (lesson) lesson.videoStatus = "READY";
+  await saveFallbackState();
 
   if (isDatabaseConfigured()) {
     try {

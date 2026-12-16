@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { AUTH_SESSION_COOKIE, getServerActor } from "@/lib/auth";
 import { revokeSessionAsync, verifySessionToken } from "@/lib/session";
+import { saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
 
 export async function POST() {
@@ -13,7 +14,10 @@ export async function POST() {
     const token = store.get(AUTH_SESSION_COOKIE)?.value;
     if (token) {
       const payload = verifySessionToken(token);
-      if (payload) await revokeSessionAsync(payload.sid);
+      if (payload) {
+        await revokeSessionAsync(payload.sid);
+        await saveFallbackState();
+      }
     }
   } catch {
     // Ignore cookie store errors outside request

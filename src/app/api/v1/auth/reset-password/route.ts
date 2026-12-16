@@ -4,6 +4,7 @@ import { z } from "zod";
 import { lmsStore } from "@/lib/lms-service";
 import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
 
 const resetTokens = new Map<string, { email: string; expiresAt: number }>();
@@ -66,9 +67,11 @@ export async function POST(req: Request) {
     if (!entry || Date.now() > entry.expiresAt) {
       return NextResponse.json({ error: "Reset token invalid or expired", requestId }, { status: 400 });
     }
+    await ensureFallbackStateLoaded(true);
     const user = lmsStore.users.find((u) => u.email.toLowerCase() === entry.email.toLowerCase());
     if (user) {
       user.passwordHash = newHash;
+      await saveFallbackState();
       recordAuditEvent({
         actorId: user.id,
         action: "PASSWORD_RESET_COMPLETED",

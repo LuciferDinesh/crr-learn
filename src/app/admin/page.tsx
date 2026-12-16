@@ -275,9 +275,13 @@ export default function AdminConsolePage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId, role, departmentCode }),
     });
+    const data = (await res.json()) as { error?: string };
     if (res.ok) {
       setReviewOutcome(`Updated role for ${userId} → ${role} (audited).`);
       await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Role update failed — refreshing list.");
+      if (res.status === 404) await refreshAdmin();
     }
   }
 
@@ -346,7 +350,14 @@ export default function AdminConsolePage() {
         user?: { id: string; fullName: string; email: string };
       };
       if (!res.ok) {
-        setEditUserError(data.error ?? "Unable to save user changes.");
+        if (res.status === 404) {
+          await refreshAdmin();
+          setEditUserError(
+            "User record was stale from a previous server instance; user list has been refreshed.",
+          );
+        } else {
+          setEditUserError(data.error ?? "Unable to save user changes.");
+        }
         return;
       }
       if (currentAdminId && data.user?.id === currentAdminId && data.user.fullName) {

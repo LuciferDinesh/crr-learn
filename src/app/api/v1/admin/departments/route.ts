@@ -5,6 +5,7 @@ import { getServerActor } from "@/lib/auth";
 import { hasAnyRole } from "@/lib/rbac";
 import { lmsStore } from "@/lib/lms-service";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
+import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
 import { recordAuditEvent } from "@/lib/audit";
 
 const createCategorySchema = z.object({
@@ -12,6 +13,8 @@ const createCategorySchema = z.object({
 });
 
 export async function GET() {
+  await ensureFallbackStateLoaded();
+
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
     const [depts, cats] = await Promise.all([
@@ -64,12 +67,14 @@ export async function POST(req: Request) {
       create: { slug, name: parsed.data.name },
     });
   } else {
+    await ensureFallbackStateLoaded(true);
     category = {
       id: `cat-${crypto.randomBytes(3).toString("hex")}`,
       slug,
       name: parsed.data.name,
     };
     lmsStore.categories.push(category);
+    await saveFallbackState();
   }
 
   recordAuditEvent({

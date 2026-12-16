@@ -3,6 +3,7 @@ import type { ActorContext, Role } from "./rbac";
 import { getUserEnrolledCourseIds, lmsStore } from "./lms-service";
 import { isSessionRevokedAsync, verifySessionToken } from "./session";
 import { getPrisma, isDatabaseConfigured } from "./db";
+import { ensureFallbackStateLoaded } from "./fallback-state";
 
 export const AUTH_SESSION_COOKIE = "crr_session";
 
@@ -29,7 +30,7 @@ function mapUserToActor(
   enrolledCourseIds: string[],
   overrideRole?: Role,
 ): ActorContext {
-  const activeRole = overrideRole ?? user.role;
+  const activeRole = user.role || overrideRole || "STUDENT";
   const assigned = lmsStore.courses
     .filter((c) => c.instructorId === user.id)
     .map((c) => c.id);
@@ -55,10 +56,7 @@ function mapUserToActor(
 }
 
 async function buildActorForUser(userId: string, overrideRole?: Role): Promise<ActorContext | null> {
-  let user = lmsStore.users.find((u) => u.id === userId);
-  let enrolled = getUserEnrolledCourseIds(userId);
-
-  if (!user && isDatabaseConfigured()) {
+  if (isDatabaseConfigured()) {
     try {
       const dbUser = await getPrisma().user.findUnique({
         where: { id: userId },
@@ -66,7 +64,7 @@ async function buildActorForUser(userId: string, overrideRole?: Role): Promise<A
       });
       if (dbUser) {
         const primaryRole = (dbUser.roles[0]?.role ?? "STUDENT") as Role;
-        user = {
+        const freshUser = {
           id: dbUser.id,
           fullName: dbUser.fullName,
           email: dbUser.email,
@@ -75,21 +73,27 @@ async function buildActorForUser(userId: string, overrideRole?: Role): Promise<A
           departmentCode: dbUser.department?.code ?? "CSE",
           mfaEnabled: dbUser.mfaEnabled,
           passwordHash: dbUser.passwordHash ?? "",
-          activeSessionIds: [],
+          activeSessionIds: [] as string[],
           emailDigestEnabled: true,
         };
-        lmsStore.users.push(user);
-        const dbEnrolledIds = dbUser.enrollments.map((e) => e.courseId);
-        if (dbEnrolledIds.length > 0) {
-          lmsStore.enrollments.set(dbUser.id, new Set(dbEnrolledIds));
-          enrolled = dbEnrolledIds;
+        const idx = lmsStore.users.findIndex((u) => u.id === dbUser.id);
+        if (idx >= 0) {
+          freshUser.activeSessionIds = lmsStore.users[idx]?.activeSessionIds ?? [];
+          lmsStore.users[idx] = freshUser;
+        } else {
+          lmsStore.users.push(freshUser);
         }
+        const dbEnrolledIds = dbUser.enrollments.map((e) => e.courseId);
+        lmsStore.enrollments.set(dbUser.id, new Set(dbEnrolledIds));
+        return mapUserToActor(freshUser, dbEnrolledIds, overrideRole);
       }
     } catch {
-      return null;
+      // Fallback to in-memory store below if Postgres is unmigrated/unreachable
     }
   }
 
+  const user = lmsStore.users.find((u) => u.id === userId);
+  const enrolled = getUserEnrolledCourseIds(userId);
   if (!user) return null;
   return mapUserToActor(user, enrolled, overrideRole);
 }
@@ -100,6 +104,7 @@ async function buildActorForUser(userId: string, overrideRole?: Role): Promise<A
  */
 export async function getServerActor(): Promise<ActorContext> {
   try {
+    await ensureFallbackStateLoaded();
     const store = await cookies();
     const signedToken = store.get(AUTH_SESSION_COOKIE)?.value;
     if (signedToken) {
