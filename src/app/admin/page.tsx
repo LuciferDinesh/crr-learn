@@ -18,6 +18,11 @@ import {
   LogOut,
   Award,
   Archive,
+  Pencil,
+  Eye,
+  EyeOff,
+  Save,
+  X,
 } from "lucide-react";
 
 const ADMIN_NAV: NavItem[] = [
@@ -108,6 +113,7 @@ export default function AdminConsolePage() {
   });
 
   const [adminName, setAdminName] = useState("College Admin");
+  const [currentAdminId, setCurrentAdminId] = useState<string | null>(null);
   const adminMeta = "Principal / College Admin";
   const [reviewOutcome, setReviewOutcome] = useState<string | null>(null);
   const [cohortDept, setCohortDept] = useState("CSE");
@@ -117,8 +123,21 @@ export default function AdminConsolePage() {
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRoll, setInviteRoll] = useState("");
+  const [invitePassword, setInvitePassword] = useState("");
   const [inviteRole, setInviteRole] = useState<"STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN">("STUDENT");
   const [inviteDept, setInviteDept] = useState("CSE");
+
+  // Edit user drawer
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editRollOrEmpId, setEditRollOrEmpId] = useState("");
+  const [editRole, setEditRole] = useState<"STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN">("STUDENT");
+  const [editDept, setEditDept] = useState("CSE");
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editUserError, setEditUserError] = useState<string | null>(null);
+  const [savingUserEdit, setSavingUserEdit] = useState(false);
   const [csvRoster, setCsvRoster] = useState(
     "regd number,name,mail id\n22B81A0545,A. Sai Kiran,saikiran@gmail.com\n22B81A4211,K. Divya Sree,divyasree@outlook.com",
   );
@@ -173,8 +192,9 @@ export default function AdminConsolePage() {
       const meRes = await fetch("/api/v1/me");
       if (meRes.ok) {
         const m = (await meRes.json()) as {
-          actor?: { fullName?: string };
+          actor?: { userId?: string; fullName?: string };
         };
+        if (m.actor?.userId) setCurrentAdminId(m.actor.userId);
         if (m.actor?.fullName) setAdminName(m.actor.fullName);
       }
       await refreshAdmin();
@@ -193,6 +213,7 @@ export default function AdminConsolePage() {
         rollOrEmpId: inviteRoll.trim(),
         role: inviteRole,
         departmentCode: inviteDept,
+        ...(invitePassword.trim() ? { password: invitePassword.trim() } : {}),
       }),
     });
     const data = (await res.json()) as { error?: string };
@@ -200,6 +221,7 @@ export default function AdminConsolePage() {
       setInviteName("");
       setInviteEmail("");
       setInviteRoll("");
+      setInvitePassword("");
       setReviewOutcome(`Provisioned ${inviteRole} account (${inviteEmail}) and audited.`);
       await refreshAdmin();
     } else {
@@ -256,6 +278,91 @@ export default function AdminConsolePage() {
     if (res.ok) {
       setReviewOutcome(`Updated role for ${userId} → ${role} (audited).`);
       await refreshAdmin();
+    }
+  }
+
+  function startEditingUser(user: ManagedUser) {
+    setEditingUserId(user.id);
+    setEditFullName(user.fullName);
+    setEditEmail(user.email);
+    setEditRollOrEmpId(user.rollOrEmpId);
+    setEditRole(user.role as "STUDENT" | "TEACHER" | "COORDINATOR" | "COLLEGE_ADMIN");
+    setEditDept(user.departmentCode);
+    setEditPassword("");
+    setShowEditPassword(false);
+    setEditUserError(null);
+  }
+
+  function cancelEditingUser() {
+    setEditingUserId(null);
+    setEditPassword("");
+    setEditUserError(null);
+  }
+
+  async function saveUserEdits(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUserId) return;
+    const trimmedName = editFullName.trim();
+    const trimmedEmail = editEmail.trim();
+    const trimmedRoll = editRollOrEmpId.trim();
+    const trimmedPassword = editPassword.trim();
+
+    if (trimmedName.length < 2) {
+      setEditUserError("Full name must be at least 2 characters.");
+      return;
+    }
+    if (!trimmedEmail.includes("@")) {
+      setEditUserError("Please enter a valid email address.");
+      return;
+    }
+    if (trimmedRoll.length < 2) {
+      setEditUserError("Roll / Emp ID must be at least 2 characters.");
+      return;
+    }
+    if (trimmedPassword.length > 0 && trimmedPassword.length < 6) {
+      setEditUserError("New password must be at least 6 characters (or leave blank to keep current password).");
+      return;
+    }
+
+    setSavingUserEdit(true);
+    setEditUserError(null);
+    try {
+      const res = await fetch("/api/v1/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: editingUserId,
+          fullName: trimmedName,
+          email: trimmedEmail,
+          rollOrEmpId: trimmedRoll,
+          role: editRole,
+          departmentCode: editDept,
+          ...(trimmedPassword ? { newPassword: trimmedPassword } : {}),
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        passwordUpdated?: boolean;
+        user?: { id: string; fullName: string; email: string };
+      };
+      if (!res.ok) {
+        setEditUserError(data.error ?? "Unable to save user changes.");
+        return;
+      }
+      if (currentAdminId && data.user?.id === currentAdminId && data.user.fullName) {
+        setAdminName(data.user.fullName);
+      }
+      setReviewOutcome(
+        `Updated ${data.user?.fullName ?? trimmedName} (${data.user?.email ?? trimmedEmail})${
+          data.passwordUpdated ? " and password" : ""
+        }.`,
+      );
+      cancelEditingUser();
+      await refreshAdmin();
+    } catch {
+      setEditUserError("Network error while saving user changes.");
+    } finally {
+      setSavingUserEdit(false);
     }
   }
 
@@ -414,7 +521,8 @@ export default function AdminConsolePage() {
                 <input value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="Full Name" className="rounded-lg border border-[var(--crr-border)] p-2" />
                 <input value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="student@gmail.com (any mail)" className="rounded-lg border border-[var(--crr-border)] p-2" />
                 <input value={inviteRoll} onChange={(e) => setInviteRoll(e.target.value)} placeholder="Roll / Emp ID" className="rounded-lg border border-[var(--crr-border)] p-2" />
-                <div className="grid grid-cols-2 gap-2">
+                <input type="password" value={invitePassword} onChange={(e) => setInvitePassword(e.target.value)} placeholder="Initial Password (optional, min 6 chars)" className="rounded-lg border border-[var(--crr-border)] p-2" />
+                <div className="grid grid-cols-2 gap-2 sm:col-span-2">
                   <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as typeof inviteRole)} className="rounded-lg border border-[var(--crr-border)] p-2">
                     <option value="STUDENT">STUDENT</option>
                     <option value="TEACHER">TEACHER</option>
@@ -474,34 +582,166 @@ export default function AdminConsolePage() {
             </div>
           </div>
 
-          {users.map((u) => (
-            <div key={u.id} className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--crr-border)] bg-white p-4 sm:flex-row sm:items-center">
-              <div>
-                <p className="text-sm font-bold">{u.fullName}</p>
-                <p className="text-xs text-[var(--crr-text-muted)]">{u.email} · {u.rollOrEmpId} · {u.departmentCode}</p>
+          {users.map((u) => {
+            const isEditing = editingUserId === u.id;
+            return (
+              <div key={u.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                  <div>
+                    <p className="text-sm font-bold">{u.fullName}</p>
+                    <p className="text-xs text-[var(--crr-text-muted)]">{u.email} · {u.rollOrEmpId} · {u.departmentCode}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <select
+                      aria-label={`Role for ${u.fullName}`}
+                      value={u.role}
+                      onChange={(e) => void updateUserRole(u.id, e.target.value, u.departmentCode)}
+                      className="rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-2.5 py-1.5 font-semibold"
+                    >
+                      <option value="STUDENT">STUDENT</option>
+                      <option value="TEACHER">TEACHER</option>
+                      <option value="COORDINATOR">COORDINATOR</option>
+                      <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => (isEditing ? cancelEditingUser() : startEditingUser(u))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-primary)] px-2.5 py-1.5 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]"
+                    >
+                      <Pencil className="h-3 w-3" /> {isEditing ? "Close" : "Edit"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void revokeUserSessions(u.id, u.fullName)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
+                    >
+                      <LogOut className="h-3 w-3" /> Revoke Sessions ({u.activeSessionCount ?? 0})
+                    </button>
+                  </div>
+                </div>
+
+                {isEditing ? (
+                  <form
+                    onSubmit={(e) => void saveUserEdits(e)}
+                    className="space-y-3 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3.5 text-xs"
+                  >
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          Full Name
+                        </label>
+                        <input
+                          type="text"
+                          value={editFullName}
+                          onChange={(e) => setEditFullName(e.target.value)}
+                          required
+                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          Email Address
+                        </label>
+                        <input
+                          type="email"
+                          value={editEmail}
+                          onChange={(e) => setEditEmail(e.target.value)}
+                          required
+                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          Roll / Emp ID
+                        </label>
+                        <input
+                          type="text"
+                          value={editRollOrEmpId}
+                          onChange={(e) => setEditRollOrEmpId(e.target.value)}
+                          required
+                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          Role
+                        </label>
+                        <select
+                          value={editRole}
+                          onChange={(e) => setEditRole(e.target.value as typeof editRole)}
+                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        >
+                          <option value="STUDENT">STUDENT</option>
+                          <option value="TEACHER">TEACHER</option>
+                          <option value="COORDINATOR">COORDINATOR</option>
+                          <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          Department
+                        </label>
+                        <select
+                          value={editDept}
+                          onChange={(e) => setEditDept(e.target.value)}
+                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                        >
+                          {departments.map((d) => (
+                            <option key={d.code} value={d.code}>{d.code}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                          New Password (optional)
+                        </label>
+                        <div className="relative flex items-center">
+                          <input
+                            type={showEditPassword ? "text" : "password"}
+                            value={editPassword}
+                            onChange={(e) => setEditPassword(e.target.value)}
+                            placeholder="Leave blank to keep current"
+                            className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5 pr-8"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowEditPassword((prev) => !prev)}
+                            aria-label={showEditPassword ? "Hide password" : "Show password"}
+                            className="absolute right-2 text-[var(--crr-text-muted)] hover:text-[var(--crr-text-primary)]"
+                          >
+                            {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {editUserError ? (
+                      <p className="rounded-lg border border-[var(--crr-error)] bg-[var(--crr-error-bg)] px-3 py-1.5 font-medium text-[var(--crr-error)]">
+                        {editUserError}
+                      </p>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={cancelEditingUser}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] bg-white px-3 py-1.5 font-semibold text-[var(--crr-text-secondary)]"
+                      >
+                        <X className="h-3.5 w-3.5" /> Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingUserEdit}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3.5 py-1.5 font-semibold text-white disabled:opacity-60"
+                      >
+                        <Save className="h-3.5 w-3.5" /> {savingUserEdit ? "Saving..." : "Save Changes"}
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <select
-                  aria-label={`Role for ${u.fullName}`}
-                  value={u.role}
-                  onChange={(e) => void updateUserRole(u.id, e.target.value, u.departmentCode)}
-                  className="rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-2.5 py-1.5 font-semibold"
-                >
-                  <option value="STUDENT">STUDENT</option>
-                  <option value="TEACHER">TEACHER</option>
-                  <option value="COORDINATOR">COORDINATOR</option>
-                  <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void revokeUserSessions(u.id, u.fullName)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
-                >
-                  <LogOut className="h-3 w-3" /> Revoke Sessions ({u.activeSessionCount ?? 0})
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
 

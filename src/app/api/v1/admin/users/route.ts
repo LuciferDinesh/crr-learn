@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerActor } from "@/lib/auth";
 import { hasAnyRole } from "@/lib/rbac";
-import { adminUserRoleSchema, deptCodeEnum } from "@/lib/validation";
+import { adminUserUpdateSchema, deptCodeEnum } from "@/lib/validation";
 import { lmsStore } from "@/lib/lms-service";
 import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
@@ -12,9 +12,16 @@ import { recordAuditEvent } from "@/lib/audit";
 const createUserSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   email: z.string().trim().email(),
-  rollOrEmpId: z.string().trim().min(3).max(30),
+  rollOrEmpId: z.string().trim().min(2).max(30),
   role: z.enum(["STUDENT", "TEACHER", "COORDINATOR", "COLLEGE_ADMIN"]),
   departmentCode: deptCodeEnum,
+  password: z
+    .string()
+    .transform((v) => v.trim())
+    .refine((v) => v.length === 0 || (v.length >= 6 && v.length <= 128), {
+      message: "Password must be 6-128 characters when provided",
+    })
+    .optional(),
 });
 
 export async function GET() {
@@ -76,12 +83,14 @@ export async function POST(req: Request) {
     );
   }
 
-  const tempHash = hashPassword("CrrTemp@2026");
+  const initialPassword = parsed.data.password && parsed.data.password.length >= 6 ? parsed.data.password : "CrrTemp@2026";
+  const tempHash = hashPassword(initialPassword);
+  const normalizedEmail = parsed.data.email.toLowerCase();
 
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
     const existingDb = await prisma.user.findUnique({
-      where: { email: parsed.data.email.toLowerCase() },
+      where: { email: normalizedEmail },
     });
     if (existingDb) {
       return NextResponse.json({ error: "Email already registered", requestId }, { status: 409 });
@@ -92,7 +101,7 @@ export async function POST(req: Request) {
     const createdDb = await prisma.user.create({
       data: {
         fullName: parsed.data.fullName,
-        email: parsed.data.email.toLowerCase(),
+        email: normalizedEmail,
         rollOrEmpId: parsed.data.rollOrEmpId,
         passwordHash: tempHash,
         mfaEnabled: false,
@@ -126,14 +135,14 @@ export async function POST(req: Request) {
     );
   }
 
-  if (lmsStore.users.some((u) => u.email.toLowerCase() === parsed.data.email.toLowerCase())) {
+  if (lmsStore.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
     return NextResponse.json({ error: "Email already registered", requestId }, { status: 409 });
   }
 
   const user = {
     id: `user-${crypto.randomBytes(4).toString("hex")}`,
     fullName: parsed.data.fullName,
-    email: parsed.data.email,
+    email: normalizedEmail,
     rollOrEmpId: parsed.data.rollOrEmpId,
     role: parsed.data.role,
     departmentCode: parsed.data.departmentCode,
@@ -179,83 +188,149 @@ export async function PATCH(req: Request) {
   }
 
   const body = await req.json().catch(() => null);
-  const parsed = adminUserRoleSchema.safeParse(body);
+  const parsed = adminUserUpdateSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Invalid user role update", requestId, details: parsed.error.flatten() },
+      { error: "Invalid user update payload", requestId, details: parsed.error.flatten() },
       { status: 400 },
     );
   }
 
+  const { userId, fullName, email, rollOrEmpId, role, departmentCode, newPassword } = parsed.data;
+  const normalizedEmail = email?.toLowerCase();
+  const nextPasswordHash = newPassword ? hashPassword(newPassword) : undefined;
+
   if (isDatabaseConfigured()) {
     const prisma = getPrisma();
-    const existingDb = await prisma.user.findUnique({ where: { id: parsed.data.userId } });
+    const existingDb = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { roles: true, department: true },
+    });
     if (!existingDb) {
       return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
     }
-    const dept = await prisma.department.findUnique({
-      where: { code: parsed.data.departmentCode },
-    });
-    await prisma.$transaction([
-      prisma.user.update({
+    if (normalizedEmail && normalizedEmail !== existingDb.email.toLowerCase()) {
+      const emailOwner = await prisma.user.findUnique({
+        where: { email: normalizedEmail },
+      });
+      if (emailOwner && emailOwner.id !== existingDb.id) {
+        return NextResponse.json({ error: "Email already registered", requestId }, { status: 409 });
+      }
+    }
+
+    const effectiveDeptCode = departmentCode ?? existingDb.department?.code ?? "CSE";
+    const dept = departmentCode
+      ? await prisma.department.findUnique({ where: { code: departmentCode } })
+      : null;
+    const effectiveRole = role ?? (existingDb.roles[0]?.role ?? "STUDENT");
+
+    const updatedDb = await prisma.$transaction(async (tx) => {
+      const saved = await tx.user.update({
         where: { id: existingDb.id },
-        data: { ...(dept ? { departmentId: dept.id } : {}) },
-      }),
-      prisma.userRole.deleteMany({ where: { userId: existingDb.id } }),
-      prisma.userRole.create({
         data: {
-          userId: existingDb.id,
-          role: parsed.data.role,
+          ...(fullName !== undefined ? { fullName } : {}),
+          ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+          ...(rollOrEmpId !== undefined ? { rollOrEmpId } : {}),
+          ...(nextPasswordHash !== undefined ? { passwordHash: nextPasswordHash } : {}),
           ...(dept ? { departmentId: dept.id } : {}),
         },
-      }),
-    ]);
+      });
+      if (role !== undefined || dept) {
+        const targetDeptId = dept?.id ?? existingDb.departmentId ?? undefined;
+        await tx.userRole.deleteMany({ where: { userId: existingDb.id } });
+        await tx.userRole.create({
+          data: {
+            userId: existingDb.id,
+            role: effectiveRole,
+            ...(targetDeptId ? { departmentId: targetDeptId } : {}),
+          },
+        });
+      }
+      return saved;
+    });
+
+    const cached = lmsStore.users.find((u) => u.id === existingDb.id);
+    if (cached) {
+      if (fullName !== undefined) cached.fullName = updatedDb.fullName;
+      if (normalizedEmail !== undefined) cached.email = updatedDb.email;
+      if (rollOrEmpId !== undefined) cached.rollOrEmpId = updatedDb.rollOrEmpId ?? cached.rollOrEmpId;
+      if (nextPasswordHash !== undefined) cached.passwordHash = nextPasswordHash;
+      if (role !== undefined) cached.role = effectiveRole as typeof cached.role;
+      if (departmentCode !== undefined) cached.departmentCode = effectiveDeptCode;
+    }
+
     recordAuditEvent({
       actorId: actor.userId,
-      action: "USER_ROLE_UPDATED",
+      action: nextPasswordHash ? "USER_CREDENTIAL_UPDATED" : "USER_PROFILE_UPDATED",
       resource: "User",
-      resourceId: existingDb.id,
+      resourceId: updatedDb.id,
       outcome: "SUCCESS",
       requestId,
-      safeMeta: { newRole: parsed.data.role, department: parsed.data.departmentCode },
+      safeMeta: {
+        nameUpdated: fullName !== undefined,
+        emailUpdated: normalizedEmail !== undefined,
+        passwordUpdated: Boolean(nextPasswordHash),
+        role: effectiveRole,
+        department: effectiveDeptCode,
+      },
     });
     return NextResponse.json({
       requestId,
+      passwordUpdated: Boolean(nextPasswordHash),
       user: {
-        id: existingDb.id,
-        fullName: existingDb.fullName,
-        email: existingDb.email,
-        role: parsed.data.role,
-        departmentCode: parsed.data.departmentCode,
-        mfaEnabled: existingDb.mfaEnabled,
+        id: updatedDb.id,
+        fullName: updatedDb.fullName,
+        email: updatedDb.email,
+        rollOrEmpId: updatedDb.rollOrEmpId ?? "CRRE",
+        role: effectiveRole,
+        departmentCode: effectiveDeptCode,
+        mfaEnabled: updatedDb.mfaEnabled,
       },
     });
   }
 
-  const target = lmsStore.users.find((u) => u.id === parsed.data.userId);
+  const target = lmsStore.users.find((u) => u.id === userId);
   if (!target) {
     return NextResponse.json({ error: "User not found", requestId }, { status: 404 });
   }
+  if (
+    normalizedEmail &&
+    lmsStore.users.some((u) => u.id !== target.id && u.email.toLowerCase() === normalizedEmail)
+  ) {
+    return NextResponse.json({ error: "Email already registered", requestId }, { status: 409 });
+  }
 
-  target.role = parsed.data.role;
-  target.departmentCode = parsed.data.departmentCode;
+  if (fullName !== undefined) target.fullName = fullName;
+  if (normalizedEmail !== undefined) target.email = normalizedEmail;
+  if (rollOrEmpId !== undefined) target.rollOrEmpId = rollOrEmpId;
+  if (role !== undefined) target.role = role;
+  if (departmentCode !== undefined) target.departmentCode = departmentCode;
+  if (nextPasswordHash !== undefined) target.passwordHash = nextPasswordHash;
 
   recordAuditEvent({
     actorId: actor.userId,
-    action: "USER_ROLE_UPDATED",
+    action: nextPasswordHash ? "USER_CREDENTIAL_UPDATED" : "USER_PROFILE_UPDATED",
     resource: "User",
     resourceId: target.id,
     outcome: "SUCCESS",
     requestId,
-    safeMeta: { newRole: target.role, department: target.departmentCode },
+    safeMeta: {
+      nameUpdated: fullName !== undefined,
+      emailUpdated: normalizedEmail !== undefined,
+      passwordUpdated: Boolean(nextPasswordHash),
+      role: target.role,
+      department: target.departmentCode,
+    },
   });
 
   return NextResponse.json({
     requestId,
+    passwordUpdated: Boolean(nextPasswordHash),
     user: {
       id: target.id,
       fullName: target.fullName,
       email: target.email,
+      rollOrEmpId: target.rollOrEmpId,
       role: target.role,
       departmentCode: target.departmentCode,
       mfaEnabled: target.mfaEnabled,

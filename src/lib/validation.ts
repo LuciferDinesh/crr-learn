@@ -93,6 +93,27 @@ export const adminUserRoleSchema = z.object({
   departmentCode: deptCodeEnum,
 });
 
+export const adminUserUpdateSchema = z
+  .object({
+    userId: z.string().min(1),
+    fullName: z.string().trim().min(2).max(120).optional(),
+    email: z.string().trim().email().optional(),
+    rollOrEmpId: z.string().trim().min(2).max(30).optional(),
+    role: z.enum(["STUDENT", "TEACHER", "COORDINATOR", "COLLEGE_ADMIN"]).optional(),
+    departmentCode: deptCodeEnum.optional(),
+    newPassword: z.string().min(6).max(128).optional(),
+  })
+  .refine(
+    (val) =>
+      val.fullName !== undefined ||
+      val.email !== undefined ||
+      val.rollOrEmpId !== undefined ||
+      val.role !== undefined ||
+      val.departmentCode !== undefined ||
+      val.newPassword !== undefined,
+    { message: "Provide at least one field to update" },
+  );
+
 export const loginSchema = z.object({
   email: z.string().trim().email(),
   password: z.string().min(4).max(128),

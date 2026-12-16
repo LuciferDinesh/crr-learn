@@ -15,6 +15,7 @@ let currentActor: ActorContext = {
 };
 
 vi.mock("@/lib/auth", () => ({
+  AUTH_SESSION_COOKIE: "crr_session",
   DEMO_SESSION_COOKIE: "crr_demo_role",
   getServerActor: async () => currentActor,
 }));
@@ -25,7 +26,8 @@ import { POST as postUploadAuth } from "@/app/api/v1/video/upload-authorizations
 import { POST as postWebhook } from "@/app/api/v1/video/webhooks/[provider]/route";
 import { POST as postQuizAttempt } from "@/app/api/v1/quizzes/[id]/attempts/route";
 import { POST as postAdminReview } from "@/app/api/v1/admin/courses/review/route";
-import { GET as getAdminUsers } from "@/app/api/v1/admin/users/route";
+import { GET as getAdminUsers, POST as postAdminUser, PATCH as patchAdminUser } from "@/app/api/v1/admin/users/route";
+import { POST as postLogin } from "@/app/api/v1/auth/login/route";
 import { GET as getCatalog } from "@/app/api/v1/catalog/courses/route";
 import { GET as getReports } from "@/app/api/v1/reports/route";
 
@@ -209,5 +211,73 @@ describe("Route Handler Integration & Security Suite", () => {
     const csvRes = await getReports(new Request("http://localhost/api/v1/reports?format=csv"));
     expect(csvRes.status).toBe(200);
     expect(csvRes.headers.get("content-type")).toContain("text/csv");
+  });
+
+  it("allows College Admin to update a user's name, email, and password and blocks duplicate emails", async () => {
+    currentActor = {
+      userId: "user-admin-1",
+      email: "principal@sircrrengg.ac.in",
+      fullName: "Dr. K. Ramesh",
+      departmentCode: "CSE",
+      roles: ["COLLEGE_ADMIN"],
+      assignedCourseIds: [],
+      enrolledCourseIds: [],
+      scopedDepartmentCodes: ["CSE"],
+    };
+
+    const createRes = await postAdminUser(
+      new Request("http://localhost/api/v1/admin/users", {
+        method: "POST",
+        body: JSON.stringify({
+          fullName: "Initial Student Name",
+          email: "initial.edit@gmail.com",
+          rollOrEmpId: "22B81A9901",
+          role: "STUDENT",
+          departmentCode: "CSE",
+          password: "StartPass@123",
+        }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { user: { id: string } };
+
+    const updateRes = await patchAdminUser(
+      new Request("http://localhost/api/v1/admin/users", {
+        method: "PATCH",
+        body: JSON.stringify({
+          userId: created.user.id,
+          fullName: "Updated Student Name",
+          email: "updated.edit@gmail.com",
+          newPassword: "UpdatedPass@456",
+        }),
+      }),
+    );
+    expect(updateRes.status).toBe(200);
+    const updated = (await updateRes.json()) as {
+      passwordUpdated: boolean;
+      user: { fullName: string; email: string };
+    };
+    expect(updated.passwordUpdated).toBe(true);
+    expect(updated.user.fullName).toBe("Updated Student Name");
+    expect(updated.user.email).toBe("updated.edit@gmail.com");
+
+    const loginOk = await postLogin(
+      new Request("http://localhost/api/v1/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: "updated.edit@gmail.com", password: "UpdatedPass@456" }),
+      }),
+    );
+    expect(loginOk.status).toBe(200);
+
+    const dupEmailRes = await patchAdminUser(
+      new Request("http://localhost/api/v1/admin/users", {
+        method: "PATCH",
+        body: JSON.stringify({
+          userId: created.user.id,
+          email: "ksrinivas@sircrrengg.ac.in",
+        }),
+      }),
+    );
+    expect(dupEmailRes.status).toBe(409);
   });
 });
