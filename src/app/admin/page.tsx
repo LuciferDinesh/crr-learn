@@ -25,6 +25,12 @@ import {
   Save,
   X,
   GraduationCap,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  ChevronDown,
+  ChevronRight,
+  Trash2,
 } from "lucide-react";
 
 const ADMIN_NAV: NavItem[] = [
@@ -154,10 +160,21 @@ export default function AdminConsolePage() {
   const [inviteDept, setInviteDept] = useState("CSE");
   const [inviteClassSection, setInviteClassSection] = useState("III B.Tech CSE - A");
 
-  // User list filters
+  // User list filters & Folder state
   const [userSearchFilter, setUserSearchFilter] = useState("");
   const [userDeptFilter, setUserDeptFilter] = useState("ALL");
   const [userClassFilter, setUserClassFilter] = useState("ALL");
+  const [newSectionYear, setNewSectionYear] = useState("III B.Tech");
+  const [newSectionDept, setNewSectionDept] = useState("CSE");
+  const [newSectionSuffix, setNewSectionSuffix] = useState("B");
+  const [newSectionCustom, setNewSectionCustom] = useState("");
+  const [openRoleFolders, setOpenRoleFolders] = useState<Record<string, boolean>>({
+    students: true,
+    teachers: false,
+    coordinators: false,
+    admins: false,
+  });
+  const [openSectionFolders, setOpenSectionFolders] = useState<Record<string, boolean>>({});
 
   // Edit user drawer
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -247,6 +264,51 @@ export default function AdminConsolePage() {
 
   const resolvedCsvClass =
     csvCustomClass.trim() || `${csvProgramYear} ${csvDefaultDept} - ${csvSectionLetter}`;
+
+  const resolvedNewSection =
+    newSectionCustom.trim() ||
+    `${newSectionYear} ${newSectionDept} - ${newSectionSuffix.trim() || "A"}`;
+
+  async function addSectionFolder(explicitName?: string) {
+    const name = (explicitName ?? resolvedNewSection).trim();
+    if (name.length < 2) return;
+    const res = await fetch("/api/v1/admin/sections", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = (await res.json()) as { section?: string; error?: string; existing?: boolean };
+    if (res.ok) {
+      setNewSectionCustom("");
+      setOpenRoleFolders((prev) => ({ ...prev, students: true }));
+      setOpenSectionFolders((prev) => ({ ...prev, [data.section ?? name]: true }));
+      setInviteClassSection(data.section ?? name);
+      setCsvCustomClass(data.section ?? name);
+      setReviewOutcome(
+        data.existing
+          ? `Section folder "${data.section ?? name}" already exists.`
+          : `Added section folder "${data.section ?? name}".`,
+      );
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to create section folder.");
+    }
+  }
+
+  async function deleteSectionFolder(name: string) {
+    const res = await fetch("/api/v1/admin/sections", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (res.ok) {
+      setReviewOutcome(`Removed empty section folder "${name}".`);
+      await refreshAdmin();
+    } else {
+      setReviewOutcome(data.error ?? "Unable to remove section folder.");
+    }
+  }
 
   function downloadSampleClassCsv() {
     const sample = [
@@ -572,6 +634,214 @@ export default function AdminConsolePage() {
     return true;
   });
 
+  const isSearchingUsers = Boolean(userSearchFilter.trim()) || userDeptFilter !== "ALL" || userClassFilter !== "ALL";
+  const studentUsers = filteredUsers.filter((u) => u.role === "STUDENT");
+  const teacherUsers = filteredUsers.filter((u) => u.role === "TEACHER");
+  const coordinatorUsers = filteredUsers.filter((u) => u.role === "COORDINATOR");
+  const adminUsers = filteredUsers.filter(
+    (u) => u.role === "COLLEGE_ADMIN" || u.role === "SUPER_ADMIN",
+  );
+
+  const sectionFolderNames = [
+    ...new Set([
+      ...userClasses,
+      ...studentUsers.map((u) => u.classSection).filter((s): s is string => Boolean(s)),
+    ]),
+  ].filter((sec) => {
+    if (userClassFilter === "UNASSIGNED") return false;
+    if (userClassFilter !== "ALL" && sec !== userClassFilter) return false;
+    if (userSearchFilter.trim()) {
+      const q = userSearchFilter.toLowerCase();
+      const hasMatchingStudent = studentUsers.some((u) => (u.classSection ?? "") === sec);
+      return hasMatchingStudent || sec.toLowerCase().includes(q);
+    }
+    return true;
+  });
+  const unassignedStudents = studentUsers.filter((u) => !u.classSection);
+
+  function renderUserCard(u: ManagedUser) {
+    const isEditing = editingUserId === u.id;
+    return (
+      <div key={u.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-bold">{u.fullName}</p>
+              {u.classSection ? (
+                <span className="rounded-full bg-[var(--crr-primary-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)]">
+                  {u.classSection}
+                </span>
+              ) : null}
+            </div>
+            <p className="text-xs text-[var(--crr-text-muted)]">
+              {u.email} · {u.rollOrEmpId} · {u.departmentCode}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              aria-label={`Role for ${u.fullName}`}
+              value={u.role}
+              onChange={(e) => void updateUserRole(u.id, e.target.value, u.departmentCode)}
+              className="rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-2.5 py-1.5 font-semibold"
+            >
+              <option value="STUDENT">STUDENT</option>
+              <option value="TEACHER">TEACHER</option>
+              <option value="COORDINATOR">COORDINATOR</option>
+              <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => (isEditing ? cancelEditingUser() : startEditingUser(u))}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-primary)] px-2.5 py-1.5 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]"
+            >
+              <Pencil className="h-3 w-3" /> {isEditing ? "Close" : "Edit"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void revokeUserSessions(u.id, u.fullName)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
+            >
+              <LogOut className="h-3 w-3" /> Revoke Sessions ({u.activeSessionCount ?? 0})
+            </button>
+          </div>
+        </div>
+
+        {isEditing ? (
+          <form
+            onSubmit={(e) => void saveUserEdits(e)}
+            className="space-y-3 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3.5 text-xs"
+          >
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  Roll / Emp ID
+                </label>
+                <input
+                  type="text"
+                  value={editRollOrEmpId}
+                  onChange={(e) => setEditRollOrEmpId(e.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  Role
+                </label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as typeof editRole)}
+                  className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                >
+                  <option value="STUDENT">STUDENT</option>
+                  <option value="TEACHER">TEACHER</option>
+                  <option value="COORDINATOR">COORDINATOR</option>
+                  <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  Department
+                </label>
+                <select
+                  value={editDept}
+                  onChange={(e) => setEditDept(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                >
+                  {departments.map((d) => (
+                    <option key={d.code} value={d.code}>{d.code}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  Class / Section
+                </label>
+                <input
+                  type="text"
+                  list="crr-section-datalist"
+                  value={editClassSection}
+                  onChange={(e) => setEditClassSection(e.target.value)}
+                  placeholder="e.g. III B.Tech CSE - A"
+                  className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
+                  New Password (optional)
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    type={showEditPassword ? "text" : "password"}
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    placeholder="Leave blank to keep current"
+                    className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5 pr-8"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword((prev) => !prev)}
+                    aria-label={showEditPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2 text-[var(--crr-text-muted)] hover:text-[var(--crr-text-primary)]"
+                  >
+                    {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {editUserError ? (
+              <p className="rounded-lg border border-[var(--crr-error)] bg-[var(--crr-error-bg)] px-3 py-1.5 font-medium text-[var(--crr-error)]">
+                {editUserError}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={cancelEditingUser}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] bg-white px-3 py-1.5 font-semibold text-[var(--crr-text-secondary)]"
+              >
+                <X className="h-3.5 w-3.5" /> Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingUserEdit}
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3.5 py-1.5 font-semibold text-white disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" /> {savingUserEdit ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <AppShell
       roleLabel="COLLEGE ADMIN"
@@ -641,12 +911,15 @@ export default function AdminConsolePage() {
                   </select>
                 </div>
                 {inviteRole === "STUDENT" ? (
-                  <input
-                    value={inviteClassSection}
-                    onChange={(e) => setInviteClassSection(e.target.value)}
-                    placeholder="Class / Section (e.g. III B.Tech CSE - A)"
-                    className="rounded-lg border border-[var(--crr-border)] p-2 sm:col-span-2"
-                  />
+                  <div className="flex gap-2 sm:col-span-2">
+                    <input
+                      list="crr-section-datalist"
+                      value={inviteClassSection}
+                      onChange={(e) => setInviteClassSection(e.target.value)}
+                      placeholder="Select or type Class / Section (e.g. III B.Tech CSE - A)"
+                      className="flex-1 rounded-lg border border-[var(--crr-border)] p-2"
+                    />
+                  </div>
                 ) : null}
               </div>
               <button type="button" onClick={() => void inviteUser()} className="rounded-lg bg-[var(--crr-primary)] px-4 py-2 font-semibold text-white">
@@ -698,17 +971,17 @@ export default function AdminConsolePage() {
                   ))}
                 </select>
                 <select value={csvSectionLetter} onChange={(e) => setCsvSectionLetter(e.target.value)} aria-label="Class Section" className="rounded-lg border border-[var(--crr-border)] p-1.5">
-                  <option value="A">Section A</option>
-                  <option value="B">Section B</option>
-                  <option value="C">Section C</option>
-                  <option value="D">Section D</option>
+                  {["A", "B", "C", "D", "E", "F", "Honors", "Minor"].map((sec) => (
+                    <option key={sec} value={sec}>Section {sec}</option>
+                  ))}
                 </select>
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <input
+                  list="crr-section-datalist"
                   value={csvCustomClass}
                   onChange={(e) => setCsvCustomClass(e.target.value)}
-                  placeholder={`Target Class: ${resolvedCsvClass}`}
+                  placeholder={`Target Class / Section: ${resolvedCsvClass}`}
                   className="rounded-lg border border-[var(--crr-border)] p-1.5"
                 />
                 <select
@@ -739,11 +1012,62 @@ export default function AdminConsolePage() {
             </div>
           </div>
 
+          <datalist id="crr-section-datalist">
+            {userClasses.map((cls) => (
+              <option key={cls} value={cls} />
+            ))}
+          </datalist>
+
+          <div className="rounded-xl border border-[var(--crr-border)] bg-white p-4 text-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-[var(--crr-secondary)]">
+                <FolderPlus className="h-4 w-4 text-[var(--crr-primary)]" /> Add Student Section Folder
+              </p>
+              <span className="text-[11px] text-[var(--crr-text-muted)]">
+                Create sections like <strong>III B.Tech CSE - E</strong> or custom class names; sub-folders appear under <strong>Students</strong>.
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-5">
+              <select value={newSectionYear} onChange={(e) => setNewSectionYear(e.target.value)} aria-label="New section year" className="rounded-lg border border-[var(--crr-border)] p-2">
+                <option value="I B.Tech">I B.Tech</option>
+                <option value="II B.Tech">II B.Tech</option>
+                <option value="III B.Tech">III B.Tech</option>
+                <option value="IV B.Tech">IV B.Tech</option>
+                <option value="M.Tech">M.Tech</option>
+                <option value="MCA / MBA">MCA / MBA</option>
+              </select>
+              <select value={newSectionDept} onChange={(e) => setNewSectionDept(e.target.value)} aria-label="New section branch" className="rounded-lg border border-[var(--crr-border)] p-2">
+                {departments.map((d) => (
+                  <option key={d.code} value={d.code}>{d.code}</option>
+                ))}
+              </select>
+              <input
+                value={newSectionSuffix}
+                onChange={(e) => setNewSectionSuffix(e.target.value)}
+                placeholder="Section (e.g. A, B, E, AI-1)"
+                className="rounded-lg border border-[var(--crr-border)] p-2"
+              />
+              <input
+                value={newSectionCustom}
+                onChange={(e) => setNewSectionCustom(e.target.value)}
+                placeholder={`Or custom full name (${resolvedNewSection})`}
+                className="rounded-lg border border-[var(--crr-border)] p-2"
+              />
+              <button
+                type="button"
+                onClick={() => void addSectionFolder()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--crr-primary)] px-3 py-2 font-semibold text-white hover:bg-[var(--crr-primary-dark)]"
+              >
+                <FolderPlus className="h-3.5 w-3.5" /> Add Section
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--crr-border)] bg-white p-3 text-xs">
             <input
               value={userSearchFilter}
               onChange={(e) => setUserSearchFilter(e.target.value)}
-              placeholder="Filter users by name, regd no, email, or class..."
+              placeholder="Search users by name, regd no, email, or section..."
               className="min-w-[200px] flex-1 rounded-lg border border-[var(--crr-border)] px-3 py-1.5"
             />
             <select value={userDeptFilter} onChange={(e) => setUserDeptFilter(e.target.value)} aria-label="Filter by department" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
@@ -753,196 +1077,223 @@ export default function AdminConsolePage() {
               ))}
             </select>
             <select value={userClassFilter} onChange={(e) => setUserClassFilter(e.target.value)} aria-label="Filter by class" className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5">
-              <option value="ALL">All Classes ({userClasses.length})</option>
-              <option value="UNASSIGNED">Unassigned / Faculty</option>
+              <option value="ALL">All Sections ({userClasses.length})</option>
+              <option value="UNASSIGNED">Unassigned Section</option>
               {userClasses.map((cls) => (
                 <option key={cls} value={cls}>{cls}</option>
               ))}
             </select>
-            <span className="text-[11px] text-[var(--crr-text-muted)]">
-              Showing {filteredUsers.length} of {users.length}
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenRoleFolders({ students: true, teachers: true, coordinators: true, admins: true });
+                const allSecOpen: Record<string, boolean> = {};
+                for (const sec of sectionFolderNames) allSecOpen[sec] = true;
+                allSecOpen.__unassigned = true;
+                setOpenSectionFolders(allSecOpen);
+              }}
+              className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5 font-semibold hover:border-[var(--crr-primary)]"
+            >
+              Expand All
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenRoleFolders({ students: false, teachers: false, coordinators: false, admins: false });
+                setOpenSectionFolders({});
+              }}
+              className="rounded-lg border border-[var(--crr-border)] px-2.5 py-1.5 font-semibold hover:border-[var(--crr-primary)]"
+            >
+              Collapse All
+            </button>
           </div>
 
-          {filteredUsers.map((u) => {
-            const isEditing = editingUserId === u.id;
-            return (
-              <div key={u.id} className="space-y-3 rounded-xl border border-[var(--crr-border)] bg-white p-4">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-bold">{u.fullName}</p>
-                      {u.classSection ? (
-                        <span className="rounded-full bg-[var(--crr-primary-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)]">
-                          {u.classSection}
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="text-xs text-[var(--crr-text-muted)]">{u.email} · {u.rollOrEmpId} · {u.departmentCode}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <select
-                      aria-label={`Role for ${u.fullName}`}
-                      value={u.role}
-                      onChange={(e) => void updateUserRole(u.id, e.target.value, u.departmentCode)}
-                      className="rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] px-2.5 py-1.5 font-semibold"
-                    >
-                      <option value="STUDENT">STUDENT</option>
-                      <option value="TEACHER">TEACHER</option>
-                      <option value="COORDINATOR">COORDINATOR</option>
-                      <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => (isEditing ? cancelEditingUser() : startEditingUser(u))}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-primary)] px-2.5 py-1.5 font-semibold text-[var(--crr-primary)] hover:bg-[var(--crr-primary-soft)]"
-                    >
-                      <Pencil className="h-3 w-3" /> {isEditing ? "Close" : "Edit"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void revokeUserSessions(u.id, u.fullName)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2.5 py-1.5 font-semibold text-[var(--crr-error)]"
-                    >
-                      <LogOut className="h-3 w-3" /> Revoke Sessions ({u.activeSessionCount ?? 0})
-                    </button>
-                  </div>
-                </div>
+          <div className="space-y-4">
+            {/* Folder 1: Students -> Section Sub-Folders */}
+            <div className="overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white shadow-sm">
+              <button
+                type="button"
+                onClick={() => setOpenRoleFolders((prev) => ({ ...prev, students: !prev.students }))}
+                className="flex w-full items-center justify-between bg-[var(--crr-secondary)] px-4 py-3 text-left text-white"
+              >
+                <span className="flex items-center gap-2 text-sm font-bold">
+                  {isSearchingUsers || openRoleFolders.students ? (
+                    <FolderOpen className="h-4 w-4 text-[var(--crr-primary)]" />
+                  ) : (
+                    <Folder className="h-4 w-4 text-[var(--crr-primary)]" />
+                  )}
+                  Students Folder
+                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold">
+                    {studentUsers.length} student{studentUsers.length === 1 ? "" : "s"} · {sectionFolderNames.length} section{sectionFolderNames.length === 1 ? "" : "s"}
+                  </span>
+                </span>
+                {isSearchingUsers || openRoleFolders.students ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </button>
 
-                {isEditing ? (
-                  <form
-                    onSubmit={(e) => void saveUserEdits(e)}
-                    className="space-y-3 rounded-lg border border-[var(--crr-border)] bg-[var(--crr-bg-canvas)] p-3.5 text-xs"
-                  >
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          Full Name
-                        </label>
-                        <input
-                          type="text"
-                          value={editFullName}
-                          onChange={(e) => setEditFullName(e.target.value)}
-                          required
-                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          Email Address
-                        </label>
-                        <input
-                          type="email"
-                          value={editEmail}
-                          onChange={(e) => setEditEmail(e.target.value)}
-                          required
-                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          Roll / Emp ID
-                        </label>
-                        <input
-                          type="text"
-                          value={editRollOrEmpId}
-                          onChange={(e) => setEditRollOrEmpId(e.target.value)}
-                          required
-                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          Role
-                        </label>
-                        <select
-                          value={editRole}
-                          onChange={(e) => setEditRole(e.target.value as typeof editRole)}
-                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
-                        >
-                          <option value="STUDENT">STUDENT</option>
-                          <option value="TEACHER">TEACHER</option>
-                          <option value="COORDINATOR">COORDINATOR</option>
-                          <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          Department
-                        </label>
-                        <select
-                          value={editDept}
-                          onChange={(e) => setEditDept(e.target.value)}
-                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
-                        >
-                          {departments.map((d) => (
-                            <option key={d.code} value={d.code}>{d.code}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          Class / Section
-                        </label>
-                        <input
-                          type="text"
-                          value={editClassSection}
-                          onChange={(e) => setEditClassSection(e.target.value)}
-                          placeholder="e.g. III B.Tech CSE - A"
-                          className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block font-semibold text-[var(--crr-text-secondary)]">
-                          New Password (optional)
-                        </label>
-                        <div className="relative flex items-center">
-                          <input
-                            type={showEditPassword ? "text" : "password"}
-                            value={editPassword}
-                            onChange={(e) => setEditPassword(e.target.value)}
-                            placeholder="Leave blank to keep current"
-                            className="w-full rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1.5 pr-8"
-                          />
+              {isSearchingUsers || openRoleFolders.students ? (
+                <div className="space-y-3 bg-[var(--crr-bg-canvas)] p-3.5">
+                  {sectionFolderNames.map((secName) => {
+                    const secStudents = studentUsers.filter((u) => (u.classSection ?? "") === secName);
+                    const isSecOpen = isSearchingUsers || (openSectionFolders[secName] ?? false);
+                    return (
+                      <div key={secName} className="overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white">
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--crr-bg-canvas)]/70 px-3.5 py-2.5">
                           <button
                             type="button"
-                            onClick={() => setShowEditPassword((prev) => !prev)}
-                            aria-label={showEditPassword ? "Hide password" : "Show password"}
-                            className="absolute right-2 text-[var(--crr-text-muted)] hover:text-[var(--crr-text-primary)]"
+                            onClick={() =>
+                              setOpenSectionFolders((prev) => ({ ...prev, [secName]: !isSecOpen }))
+                            }
+                            className="flex flex-1 items-center gap-2 text-left text-xs font-bold text-[var(--crr-secondary)]"
                           >
-                            {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            {isSecOpen ? (
+                              <ChevronDown className="h-3.5 w-3.5 text-[var(--crr-primary)]" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 text-[var(--crr-text-muted)]" />
+                            )}
+                            {isSecOpen ? (
+                              <FolderOpen className="h-4 w-4 text-[var(--crr-primary)]" />
+                            ) : (
+                              <Folder className="h-4 w-4 text-[var(--crr-primary)]" />
+                            )}
+                            <span>{secName}</span>
+                            <span className="rounded-full bg-[var(--crr-primary-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--crr-primary)]">
+                              {secStudents.length} student{secStudents.length === 1 ? "" : "s"}
+                            </span>
                           </button>
+                          <div className="flex items-center gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCsvCustomClass(secName);
+                                setInviteClassSection(secName);
+                                setReviewOutcome(`Target class set to "${secName}" for Invite and Bulk CSV Import.`);
+                              }}
+                              className="rounded-lg border border-[var(--crr-border)] bg-white px-2.5 py-1 font-semibold text-[var(--crr-text-secondary)] hover:border-[var(--crr-primary)] hover:text-[var(--crr-primary)]"
+                            >
+                              Use in CSV / Invite
+                            </button>
+                            {secStudents.length === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => void deleteSectionFolder(secName)}
+                                aria-label={`Delete empty section ${secName}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-error)] px-2 py-1 font-semibold text-[var(--crr-error)]"
+                              >
+                                <Trash2 className="h-3 w-3" /> Remove
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
+
+                        {isSecOpen ? (
+                          <div className="space-y-2.5 p-3">
+                            {secStudents.length === 0 ? (
+                              <p className="py-2 text-center text-xs text-[var(--crr-text-muted)]">
+                                Empty section sub-folder. Click &ldquo;Use in CSV / Invite&rdquo; above and import a student roster into <strong>{secName}</strong>.
+                              </p>
+                            ) : (
+                              secStudents.map((u) => renderUserCard(u))
+                            )}
+                          </div>
+                        ) : null}
                       </div>
-                    </div>
+                    );
+                  })}
 
-                    {editUserError ? (
-                      <p className="rounded-lg border border-[var(--crr-error)] bg-[var(--crr-error-bg)] px-3 py-1.5 font-medium text-[var(--crr-error)]">
-                        {editUserError}
-                      </p>
-                    ) : null}
-
-                    <div className="flex flex-wrap items-center justify-end gap-2">
+                  {unassignedStudents.length > 0 ? (
+                    <div className="overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white">
                       <button
                         type="button"
-                        onClick={cancelEditingUser}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--crr-border)] bg-white px-3 py-1.5 font-semibold text-[var(--crr-text-secondary)]"
+                        onClick={() =>
+                          setOpenSectionFolders((prev) => ({
+                            ...prev,
+                            __unassigned: !(prev.__unassigned ?? false),
+                          }))
+                        }
+                        className="flex w-full items-center justify-between bg-[var(--crr-bg-canvas)]/70 px-3.5 py-2.5 text-left text-xs font-bold text-[var(--crr-secondary)]"
                       >
-                        <X className="h-3.5 w-3.5" /> Cancel
+                        <span className="flex items-center gap-2">
+                          {isSearchingUsers || openSectionFolders.__unassigned ? (
+                            <ChevronDown className="h-3.5 w-3.5 text-[var(--crr-primary)]" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 text-[var(--crr-text-muted)]" />
+                          )}
+                          <Folder className="h-4 w-4 text-slate-400" />
+                          Unassigned Section
+                          <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                            {unassignedStudents.length} student{unassignedStudents.length === 1 ? "" : "s"}
+                          </span>
+                        </span>
                       </button>
-                      <button
-                        type="submit"
-                        disabled={savingUserEdit}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--crr-primary)] px-3.5 py-1.5 font-semibold text-white disabled:opacity-60"
-                      >
-                        <Save className="h-3.5 w-3.5" /> {savingUserEdit ? "Saving..." : "Save Changes"}
-                      </button>
+                      {isSearchingUsers || openSectionFolders.__unassigned ? (
+                        <div className="space-y-2.5 p-3">
+                          {unassignedStudents.map((u) => renderUserCard(u))}
+                        </div>
+                      ) : null}
                     </div>
-                  </form>
-                ) : null}
-              </div>
-            );
-          })}
+                  ) : null}
+
+                  {sectionFolderNames.length === 0 && unassignedStudents.length === 0 ? (
+                    <p className="py-3 text-center text-xs text-[var(--crr-text-muted)]">
+                      No matching student folders or accounts found.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Folders 2-4: Teachers, Coordinators, Admins */}
+            {[
+              { key: "teachers", label: "Teachers Folder", items: teacherUsers, accent: "text-sky-400" },
+              { key: "coordinators", label: "Coordinators Folder", items: coordinatorUsers, accent: "text-amber-400" },
+              { key: "admins", label: "Admins Folder", items: adminUsers, accent: "text-emerald-400" },
+            ].map((folder) => {
+              const isOpen = isSearchingUsers || (openRoleFolders[folder.key] ?? false);
+              return (
+                <div key={folder.key} className="overflow-hidden rounded-xl border border-[var(--crr-border)] bg-white shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenRoleFolders((prev) => ({ ...prev, [folder.key]: !prev[folder.key] }))
+                    }
+                    className="flex w-full items-center justify-between bg-[var(--crr-bg-canvas)] px-4 py-3 text-left transition hover:bg-[var(--crr-primary-soft)]/50"
+                  >
+                    <span className="flex items-center gap-2 text-sm font-bold text-[var(--crr-secondary)]">
+                      {isOpen ? (
+                        <FolderOpen className="h-4 w-4 text-[var(--crr-primary)]" />
+                      ) : (
+                        <Folder className="h-4 w-4 text-[var(--crr-primary)]" />
+                      )}
+                      {folder.label}
+                      <span className="rounded-full bg-[var(--crr-primary-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--crr-primary)]">
+                        {folder.items.length} account{folder.items.length === 1 ? "" : "s"}
+                      </span>
+                    </span>
+                    {isOpen ? (
+                      <ChevronDown className="h-4 w-4 text-[var(--crr-text-muted)]" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-[var(--crr-text-muted)]" />
+                    )}
+                  </button>
+                  {isOpen ? (
+                    <div className="space-y-2.5 border-t border-[var(--crr-border)] bg-[var(--crr-bg-canvas)]/40 p-3.5">
+                      {folder.items.length === 0 ? (
+                        <p className="py-2 text-center text-xs text-[var(--crr-text-muted)]">
+                          No accounts in {folder.label}.
+                        </p>
+                      ) : (
+                        folder.items.map((u) => renderUserCard(u))
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : null}
 

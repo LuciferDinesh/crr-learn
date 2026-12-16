@@ -367,6 +367,8 @@ class InMemoryLmsStore {
     },
   ];
 
+  sections: string[] = ["III B.Tech CSE - A"];
+
   notes: LearnerNoteRecord[] = [
     {
       id: "note-1",
@@ -557,4 +559,12 @@ export function reorderCourseLessons(courseId: string, orderedLessonIds: string[
   for (const leftover of map.values()) reordered.push(leftover);
   course.lessons = reordered;
   return true;
+}
+
+export function registerClassSection(name?: string): void {
+  const clean = name?.trim();
+  if (!clean) return;
+  if (!lmsStore.sections.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+    lmsStore.sections.push(clean);
+  }
 }

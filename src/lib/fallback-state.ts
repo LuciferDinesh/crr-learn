@@ -3,6 +3,7 @@ import type { CRRCourse, CRRDepartment } from "@/data/crr-demo-store";
 import { isDatabaseConfigured } from "./db";
 import {
   lmsStore,
+  registerClassSection,
   type AnnouncementRecord,
   type AssignmentRecord,
   type AssignmentSubmissionRecord,
@@ -44,6 +45,7 @@ interface FallbackStateSnapshot {
   lessonAssetMap: Array<[string, string]>;
   nativeMedia: Array<[string, Omit<NativeMediaRecord, "bytes" | "diskPath">]>;
   revokedSessionIds: string[];
+  sections?: string[];
 }
 
 const syncRuntime = globalThis as unknown as {
@@ -98,12 +100,24 @@ function buildSnapshot(): FallbackStateSnapshot {
       },
     ]),
     revokedSessionIds: exportRevokedSessionIds(),
+    sections: lmsStore.sections,
   };
 }
 
 function applySnapshot(snapshot: FallbackStateSnapshot): void {
   if (Array.isArray(snapshot.users) && snapshot.users.length > 0) {
-    lmsStore.users = snapshot.users;
+    lmsStore.users = snapshot.users.map((u) => {
+      if ((u.id === "user-student-1" || u.id === "user-student-2") && !u.classSection) {
+        return { ...u, classSection: "III B.Tech CSE - A" };
+      }
+      return u;
+    });
+  }
+  if (Array.isArray(snapshot.sections)) {
+    for (const s of snapshot.sections) registerClassSection(s);
+  }
+  for (const u of lmsStore.users) {
+    if (u.classSection) registerClassSection(u.classSection);
   }
   if (Array.isArray(snapshot.enrollments)) {
     lmsStore.enrollments = new Map(

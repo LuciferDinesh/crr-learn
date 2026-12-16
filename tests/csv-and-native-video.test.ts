@@ -20,6 +20,7 @@ vi.mock("@/lib/auth", () => ({
 
 import { POST as importCsvPost } from "@/app/api/v1/admin/users/import-csv/route";
 import { POST as cohortEnrollPost } from "@/app/api/v1/admin/enrollments/route";
+import { POST as sectionsPost, DELETE as sectionsDelete } from "@/app/api/v1/admin/sections/route";
 import { POST as loginPost } from "@/app/api/v1/auth/login/route";
 import { POST as uploadAuthPost } from "@/app/api/v1/video/upload-authorizations/route";
 import { POST as playbackAuthPost } from "@/app/api/v1/video/playback-authorizations/route";
@@ -240,5 +241,30 @@ describe("Open-Email CSV Student Provisioning & CRR Native Video Engine", () => 
     expect(lmsStore.enrollments.get(harsha?.id ?? "")?.has("course-cs304")).toBe(true);
     const divya = lmsStore.users.find((u) => u.rollOrEmpId === "23B81A4692");
     expect(lmsStore.enrollments.get(divya?.id ?? "")?.has("course-cs304")).toBe(false);
+
+    // Custom section creation + non-empty deletion guard + empty deletion
+    const secCreate = await sectionsPost(
+      new Request("http://localhost/api/v1/admin/sections", {
+        method: "POST",
+        body: JSON.stringify({ name: "III B.Tech CSC - Honors" }),
+      }),
+    );
+    expect(secCreate.status).toBe(201);
+
+    const blockedDelete = await sectionsDelete(
+      new Request("http://localhost/api/v1/admin/sections", {
+        method: "DELETE",
+        body: JSON.stringify({ name: "II B.Tech CSC - A" }),
+      }),
+    );
+    expect(blockedDelete.status).toBe(409);
+
+    const emptyDelete = await sectionsDelete(
+      new Request("http://localhost/api/v1/admin/sections", {
+        method: "DELETE",
+        body: JSON.stringify({ name: "III B.Tech CSC - Honors" }),
+      }),
+    );
+    expect(emptyDelete.status).toBe(200);
   });
 });

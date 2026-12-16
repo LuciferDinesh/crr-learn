@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getServerActor } from "@/lib/auth";
 import { hasAnyRole } from "@/lib/rbac";
 import { adminUserUpdateSchema, deptCodeEnum } from "@/lib/validation";
-import { lmsStore } from "@/lib/lms-service";
+import { lmsStore, registerClassSection } from "@/lib/lms-service";
 import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
@@ -69,7 +69,12 @@ export async function GET() {
     mfaEnabled: u.mfaEnabled,
     activeSessionCount: u.activeSessionIds.length,
   }));
-  const classes = [...new Set(safeUsers.map((u) => u.classSection).filter(Boolean))];
+  const classes = [
+    ...new Set([
+      ...lmsStore.sections,
+      ...safeUsers.map((u) => u.classSection).filter(Boolean),
+    ]),
+  ];
   return NextResponse.json({ items: safeUsers, classes });
 }
 
@@ -161,6 +166,7 @@ export async function POST(req: Request) {
     emailDigestEnabled: true,
   };
   lmsStore.users.push(user);
+  if (user.classSection) registerClassSection(user.classSection);
   await saveFallbackState();
 
   recordAuditEvent({
@@ -331,7 +337,10 @@ export async function PATCH(req: Request) {
   if (rollOrEmpId !== undefined) target.rollOrEmpId = rollOrEmpId;
   if (role !== undefined) target.role = role;
   if (departmentCode !== undefined) target.departmentCode = departmentCode;
-  if (classSection !== undefined) target.classSection = classSection || undefined;
+  if (classSection !== undefined) {
+    target.classSection = classSection || undefined;
+    if (target.classSection) registerClassSection(target.classSection);
+  }
   if (nextPasswordHash !== undefined) target.passwordHash = nextPasswordHash;
   await saveFallbackState();
 

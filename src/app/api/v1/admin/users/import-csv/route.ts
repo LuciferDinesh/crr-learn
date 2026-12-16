@@ -4,7 +4,12 @@ import { z } from "zod";
 import { getServerActor } from "@/lib/auth";
 import { hasAnyRole } from "@/lib/rbac";
 import { deptCodeEnum } from "@/lib/validation";
-import { enrollUserInCourse, inferDepartmentFromRegdNo, lmsStore } from "@/lib/lms-service";
+import {
+  enrollUserInCourse,
+  inferDepartmentFromRegdNo,
+  lmsStore,
+  registerClassSection,
+} from "@/lib/lms-service";
 import { hashPassword } from "@/lib/password";
 import { getPrisma, isDatabaseConfigured } from "@/lib/db";
 import { ensureFallbackStateLoaded, saveFallbackState } from "@/lib/fallback-state";
@@ -190,6 +195,9 @@ export async function POST(req: Request) {
   }
 
   if (createdCount + updatedCount > 0) {
+    for (const row of provisioned) {
+      if (row.classSection) registerClassSection(row.classSection);
+    }
     await saveFallbackState();
   }
 
